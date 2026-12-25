@@ -36,6 +36,10 @@
             <label class="check" title="Reset the context before this step (/clear or a claude restart)">
               <input type="checkbox" id="new-session" /> Run in a new session
             </label>
+            <label class="check" title="Send this prompt at a set time (today, or tomorrow if the time has passed). Leave empty to run it in turn.">
+              Send at <input type="time" id="new-time" class="time-input" />
+            </label>
+            <span class="spacer"></span>
             <button type="submit" id="btn-add" class="btn primary"></button>
           </div>
         </form>

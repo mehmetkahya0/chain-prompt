@@ -9,6 +9,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_SETTINGS, type Settings, type Step } from '../src/shared/types'
+import { formatWhen, nextOccurrence, toTimeOfDay } from '../src/shared/schedule'
 import { ChainRunner, type NoticeKind } from '../src/main/core/chainRunner'
 import type { SessionManager } from '../src/main/core/sessionManager'
 
@@ -193,6 +194,89 @@ async function main() {
     ok(chain.applyQueueOp({ type: 'move', id: 'c', toIndex: 0 }) === null && chain.steps[0].id === 'c', 'move reorders')
     chain.applyQueueOp({ type: 'duplicate', id: 'c' })
     ok(chain.steps.length === 4 && chain.steps[1].prompt === 'z', 'duplicate inserts copy below')
+    chain.dispose()
+  }
+
+  {
+    const noon = new Date(2026, 0, 31, 12, 0).getTime()
+    const at = nextOccurrence('15:00', noon)!
+    ok(at === new Date(2026, 0, 31, 15, 0).getTime() && toTimeOfDay(at) === '15:00', 'nextOccurrence: later today')
+    const early = nextOccurrence('09:30', noon)!
+    ok(early === new Date(2026, 1, 1, 9, 30).getTime() && formatWhen(early, noon) === 'tomorrow 09:30', 'nextOccurrence: tomorrow')
+    ok(nextOccurrence('25:00') === null && nextOccurrence('') === null, 'nextOccurrence: rejects invalid input')
+  }
+  {
+    const { sm, chain, st, running } = setup(1)
+    chain.applyQueueOp({ type: 'add', prompt: 'timed', scheduledAt: Date.now() + 1500 })
+    chain.applyQueueOp({ type: 'add', prompt: 'after' })
+    ok(chain.hasUpcoming, 'an upcoming scheduled step is reported')
+    chain.start()
+    await running(1)
+    sm.hook('Stop')
+    await sleep(100)
+    ok(chain.state === 'scheduled' && sm.pasted.length === 1, 'chain waits at a scheduled step')
+    await running(2)
+    ok(sm.pasted[1] === 'timed' && st() === 'done,running,pending', 'scheduled step is sent when due')
+    sm.hook('Stop')
+    await running(3)
+    sm.hook('Stop')
+    await sleep(50)
+    ok(chain.state === 'completed' && sm.pasted[2] === 'after', 'chain continues after the scheduled step')
+    chain.applyQueueOp({ type: 'resetAll' })
+    await sleep(1200)
+    ok(sm.pasted.length === 3 && chain.state === 'idle', 'resetting a past scheduled step does not fire it')
+    chain.dispose()
+  }
+  {
+    const { sm, chain, st, running } = setup(1)
+    chain.applyQueueOp({ type: 'add', prompt: 'timed', scheduledAt: Date.now() + 300 })
+    sm.hook('UserPromptSubmit') // the user is working in the terminal
+    sm.current.lastOutputAt = Date.now()
+    await sleep(1500)
+    ok(sm.pasted.length === 0, 'a due step waits for the turn the user started')
+    sm.hook('Stop')
+    await running(1)
+    ok(sm.pasted[0] === 'timed' && st() === 'pending,running', 'a due step starts an idle chain')
+    sm.hook('Stop')
+    await sleep(50)
+    ok(chain.state === 'completed' && st() === 'pending,done', 'steps the user never started stay pending')
+    chain.dispose()
+  }
+  {
+    const { sm, chain, running } = setup(0)
+    chain.applyQueueOp({ type: 'add', prompt: 'later', scheduledAt: Date.now() + 60_000 })
+    chain.applyQueueOp({ type: 'add', prompt: 'sooner', scheduledAt: Date.now() + 200 })
+    chain.start()
+    await running(1)
+    ok(sm.pasted[0] === 'sooner', 'an earlier time goes first while waiting')
+    sm.hook('Stop')
+    await sleep(100)
+    ok(chain.state === 'scheduled' && chain.currentStepId === chain.steps[0].id, 'chain goes back to the later step')
+    chain.applyQueueOp({ type: 'update', id: chain.steps[0].id, scheduledAt: Date.now() + 500 })
+    chain.pause()
+    await sleep(1600)
+    ok(chain.state === 'paused' && sm.pasted.length === 1, 'a paused chain does not send due steps')
+    chain.resume()
+    await running(2)
+    ok(sm.pasted[1] === 'later', 'resume sends the overdue step')
+    chain.dispose()
+  }
+  {
+    const { sm, chain } = setup(0)
+    chain.applyQueueOp({ type: 'add', prompt: 'timed', scheduledAt: Date.now() + 500 })
+    chain.start()
+    chain.stop()
+    await sleep(1700)
+    ok(chain.state === 'idle' && sm.pasted.length === 0 && !chain.scheduleArmed, 'stop holds scheduled steps')
+    chain.dispose()
+  }
+  {
+    const { sm, chain } = setup(0)
+    chain.restore([{ id: 'a', prompt: 'x', newSession: false, scheduledAt: Date.now() - 1000, status: 'pending' }])
+    await sleep(1200)
+    ok(sm.pasted.length === 0 && /app was closed/.test(chain.message), 'a time missed while the app was closed is not sent')
+    chain.replaceSteps([{ prompt: 'x', time: '15:00' }])
+    ok(toTimeOfDay(chain.steps[0].scheduledAt!) === '15:00' && !chain.hasUpcoming, 'a loaded file keeps its time but waits for Start')
     chain.dispose()
   }
 

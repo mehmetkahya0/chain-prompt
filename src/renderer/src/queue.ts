@@ -1,4 +1,5 @@
 import type { ChainSnapshot, Step, StepStatus } from '../../shared/types'
+import { formatWhen, nextOccurrence, toTimeOfDay } from '../../shared/schedule'
 import { icons } from './icons'
 import { fmtDuration, fmtTime, h, run } from './dom'
 
@@ -108,6 +109,9 @@ function card(step: Step, index: number, chain: ChainSnapshot): HTMLLIElement {
     h('span', { class: 'num' }, String(index + 1)),
     status,
     step.newSession ? h('span', { class: 'tag', title: 'The context is reset before this step' }, 'new session') : null,
+    step.scheduledAt && step.status === 'pending'
+      ? h('span', { class: 'tag time', title: 'Sent at this time' }, `at ${formatWhen(step.scheduledAt)}`)
+      : null,
     h('span', { class: 'spacer' }),
     actions(step, active, li)
   )
@@ -158,6 +162,9 @@ function startEdit(step: Step, li: HTMLLIElement): void {
   ta.value = step.prompt
   const chk = h('input', { type: 'checkbox' }) as HTMLInputElement
   chk.checked = step.newSession
+  const time = h('input', { type: 'time', class: 'time-input' }) as HTMLInputElement
+  const oldTime = step.scheduledAt ? toTimeOfDay(step.scheduledAt) : ''
+  time.value = oldTime
   const save = h('button', { class: 'btn primary small', type: 'button' }, 'Save')
   const cancel = h('button', { class: 'btn ghost small', type: 'button' }, 'Cancel')
   const done = () => {
@@ -165,7 +172,10 @@ function startEdit(step: Step, li: HTMLLIElement): void {
     if (last) renderQueue(li.parentElement as HTMLOListElement, last)
   }
   save.addEventListener('click', async () => {
-    const ok = await run(window.api.queueOp({ type: 'update', id: step.id, prompt: ta.value, newSession: chk.checked }))
+    const scheduledAt = time.value === oldTime ? undefined : nextOccurrence(time.value)
+    const ok = await run(
+      window.api.queueOp({ type: 'update', id: step.id, prompt: ta.value, newSession: chk.checked, scheduledAt })
+    )
     if (ok) done()
   })
   cancel.addEventListener('click', done)
@@ -180,6 +190,7 @@ function startEdit(step: Step, li: HTMLLIElement): void {
       'div',
       { class: 'composer-row' },
       h('label', { class: 'check' }, chk, ' Run in a new session'),
+      h('label', { class: 'check', title: 'Leave empty to run it in turn' }, 'Send at ', time),
       h('span', { class: 'spacer' }),
       cancel,
       save

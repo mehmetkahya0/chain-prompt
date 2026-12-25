@@ -14,6 +14,8 @@ export interface Step {
   prompt: string
   /** Reset the context before this step (via /clear or a claude restart). */
   newSession: boolean
+  /** Do not send before this time (epoch ms). Starts the chain by itself if it is not running. */
+  scheduledAt?: number
   status: StepStatus
   startedAt?: number
   endedAt?: number
@@ -24,6 +26,7 @@ export interface Step {
 export type ChainState =
   | 'idle' // never started / stopped
   | 'starting' // waiting for claude to be ready
+  | 'scheduled' // waiting for the next step's scheduled time
   | 'running'
   | 'waiting_user' // permission prompt / notification
   | 'pausing' // will pause when the current step ends
@@ -99,12 +102,13 @@ export interface ChainFile {
   format: 'chain-prompt'
   version: 1
   name?: string
-  steps: { prompt: string; newSession?: boolean }[]
+  /** `time` is a local time of day ("15:00"), resolved to its next occurrence on load. */
+  steps: { prompt: string; newSession?: boolean; time?: string }[]
 }
 
 export type QueueOp =
-  | { type: 'add'; prompt: string; newSession?: boolean }
-  | { type: 'update'; id: string; prompt?: string; newSession?: boolean }
+  | { type: 'add'; prompt: string; newSession?: boolean; scheduledAt?: number }
+  | { type: 'update'; id: string; prompt?: string; newSession?: boolean; /** null clears it */ scheduledAt?: number | null }
   | { type: 'remove'; id: string }
   | { type: 'duplicate'; id: string }
   | { type: 'move'; id: string; toIndex: number }

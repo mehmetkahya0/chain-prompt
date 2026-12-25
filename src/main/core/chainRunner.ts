@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import type { ChainSnapshot, ChainState, QueueOp, Settings, Step } from '../../shared/types'
+import { formatWhen, nextOccurrence } from '../../shared/schedule'
 import type { HookEvent } from './hookServer'
 import type { SessionManager } from './sessionManager'
 import { RunLog, formatDuration } from './runLog'
@@ -21,7 +22,7 @@ const RUNNABLE = new Set<Step['status']>(['pending', 'interrupted', 'error'])
 const ACTIVE = new Set<Step['status']>(['running', 'waiting'])
 
 /** Internal phase; the exported ChainState is derived from it (see `state`). */
-type Phase = 'idle' | 'starting' | 'active' | 'between' | 'paused' | 'completed'
+type Phase = 'idle' | 'scheduled' | 'starting' | 'active' | 'between' | 'paused' | 'completed'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -34,6 +35,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
  *   PostToolUse      -> claude is working again after a permission prompt
  *   SessionEnd / pty exit -> step failed, chain pauses
  * A watchdog pauses the chain if a running step prints nothing for too long.
+ *
+ * Scheduled steps keep their place in the queue: the chain waits at them until
+ * their time comes. If the chain is not running at that time, it starts there.
  */
 export class ChainRunner extends EventEmitter {
   steps: Step[] = []
@@ -51,6 +55,16 @@ export class ChainRunner extends EventEmitter {
   private promptCount = new Map<string, number>()
   private log: RunLog | null = null
   private readonly watchdog: NodeJS.Timeout
+  private readonly scheduler: NodeJS.Timeout
+  /**
+   * Scheduled times from this moment on may start the chain by themselves.
+   * Null after Stop or after loading a file, until the user starts or schedules something.
+   */
+  private armedSince: number | null = Date.now()
+  /** Queue position of the step we are waiting for, in case that step is deleted. */
+  private waitIndex = 0
+  /** A claude turn is open (also turns the user typed in the terminal). */
+  private turnOpen = false
 
   constructor(
     private readonly sm: SessionManager,
@@ -65,6 +79,8 @@ export class ChainRunner extends EventEmitter {
     })
     this.watchdog = setInterval(() => this.checkIdle(), 5000)
     this.watchdog.unref?.()
+    this.scheduler = setInterval(() => this.checkSchedule(), 1000)
+    this.scheduler.unref?.()
   }
 
   // ---------------------------------------------------------------- state
@@ -83,8 +99,18 @@ export class ChainRunner extends EventEmitter {
     }
   }
 
+  /** False while Stop / a loaded file keeps scheduled steps from starting the chain. */
+  get scheduleArmed(): boolean {
+    return this.armedSince !== null
+  }
+
+  /** A step will start the chain by itself later (the machine should stay awake). */
+  get hasUpcoming(): boolean {
+    return this.steps.some((s) => this.isArmed(s))
+  }
+
   get isBusy(): boolean {
-    return this.phase === 'starting' || this.phase === 'active' || this.phase === 'between'
+    return this.phase === 'scheduled' || this.phase === 'starting' || this.phase === 'active' || this.phase === 'between'
   }
 
   snapshot(): ChainSnapshot {
@@ -97,7 +123,9 @@ export class ChainRunner extends EventEmitter {
   }
 
   /** Restore persisted queue. A step that was mid-flight when the app died is marked interrupted. */
-  restore(steps: Step[]): void {
+  restore(steps: Step[], scheduleArmed = true): void {
+    const now = Date.now()
+    this.armedSince = scheduleArmed ? now : null
     this.steps = steps.map((s) =>
       ACTIVE.has(s.status) ? { ...s, status: 'interrupted', note: 'The app was closed while this step was running' } : { ...s }
     )
@@ -105,6 +133,14 @@ export class ChainRunner extends EventEmitter {
     if (cut) {
       this.currentStepId = cut.id
       this.message = `Step ${this.indexOf(cut) + 1} was interrupted — press "Start" to resume from it`
+    } else {
+      // Never send a stale prompt just because the app was opened.
+      const missed = this.steps.find((s) => s.status === 'pending' && s.scheduledAt !== undefined && s.scheduledAt < now)
+      if (missed) {
+        this.message = `Step ${this.indexOf(missed) + 1} was scheduled for ${formatWhen(missed.scheduledAt!)}, but the app was closed — press "Start" to run it`
+      } else if (!scheduleArmed && this.steps.some((s) => s.status === 'pending' && s.scheduledAt)) {
+        this.message = 'Scheduled steps are on hold — press "Start" to activate them'
+      }
     }
     this.changed()
   }
@@ -124,6 +160,16 @@ export class ChainRunner extends EventEmitter {
 
   private nextRunnable(fromIndex: number): Step | undefined {
     return this.steps.slice(Math.max(0, fromIndex)).find((s) => RUNNABLE.has(s.status))
+  }
+
+  /** Pending, and allowed to start the chain when its time comes. */
+  private isArmed(s: Step): boolean {
+    return s.status === 'pending' && s.scheduledAt !== undefined && this.armedSince !== null && s.scheduledAt >= this.armedSince
+  }
+
+  /** Next step from `index` on; failing that, a scheduled step further up that is still to come. */
+  private nextFrom(index: number): Step | undefined {
+    return this.nextRunnable(index) ?? this.steps.find((s) => this.isArmed(s))
   }
 
   private label(step: Step): string {
@@ -147,15 +193,21 @@ export class ChainRunner extends EventEmitter {
       this.message = 'Pick a working folder first (top right)'
       return this.changed()
     }
-    this.log = new RunLog(this.sm.cwd)
+    this.armedSince = Date.now()
+    this.begin(next)
+  }
+
+  /** Start a new run at `step`. */
+  private begin(step: Step): void {
+    this.log = new RunLog(this.sm.cwd!)
     this.pauseRequested = false
     this.gen++
-    void this.runStep(next, this.gen)
+    this.runOrWait(step, this.gen)
   }
 
   pause(): void {
     if (!this.isBusy) return
-    if (this.phase === 'between' && !this.activeStep()) {
+    if (this.phase === 'scheduled' || (this.phase === 'between' && !this.activeStep())) {
       this.clearTimer()
       this.enterPaused('Paused — press "Resume" to continue')
     } else if (this.phase === 'starting') {
@@ -191,7 +243,7 @@ export class ChainRunner extends EventEmitter {
     if (!this.log && this.sm.cwd) this.log = new RunLog(this.sm.cwd)
     this.log?.line('Resumed')
     this.gen++
-    void this.runStep(next, this.gen)
+    this.runOrWait(next, this.gen)
   }
 
   stop(): void {
@@ -208,7 +260,9 @@ export class ChainRunner extends EventEmitter {
       this.log?.line(`${this.label(step)} stopped (Esc sent to claude)`)
     }
     this.phase = 'idle'
-    this.message = 'Chain stopped'
+    const held = this.hasUpcoming
+    this.armedSince = null
+    this.message = held ? 'Chain stopped — scheduled steps are on hold until you press "Start"' : 'Chain stopped'
     this.log?.writeSummary(this.steps)
     this.changed()
   }
@@ -237,18 +291,28 @@ export class ChainRunner extends EventEmitter {
       case 'add': {
         const prompt = op.prompt.trim()
         if (!prompt) return 'Cannot add an empty prompt'
-        this.steps.push({ id: randomUUID(), prompt, newSession: !!op.newSession, status: 'pending' })
+        if (op.scheduledAt !== undefined && !Number.isFinite(op.scheduledAt)) return 'Invalid time'
+        this.steps.push({ id: randomUUID(), prompt, newSession: !!op.newSession, scheduledAt: op.scheduledAt, status: 'pending' })
+        if (op.scheduledAt !== undefined) this.armedSince ??= Date.now()
         break
       }
       case 'update': {
         const s = find(op.id)
         if (!s) return 'Step not found'
+        if (op.scheduledAt != null && !Number.isFinite(op.scheduledAt)) return 'Invalid time'
         if (op.prompt !== undefined) {
           if (ACTIVE.has(s.status)) return 'A running step cannot be edited'
           if (!op.prompt.trim()) return 'Prompt cannot be empty'
           s.prompt = op.prompt.trim()
         }
         if (op.newSession !== undefined) s.newSession = op.newSession
+        if (op.scheduledAt === null) s.scheduledAt = undefined
+        else if (op.scheduledAt !== undefined && op.scheduledAt !== s.scheduledAt && !ACTIVE.has(s.status)) {
+          // A new time on a finished step means "run it again then".
+          if (s.status !== 'pending') this.resetStep(s)
+          s.scheduledAt = op.scheduledAt
+          this.armedSince ??= Date.now()
+        }
         break
       }
       case 'remove': {
@@ -263,7 +327,8 @@ export class ChainRunner extends EventEmitter {
         const i = this.steps.findIndex((s) => s.id === op.id)
         if (i < 0) return null
         const s = this.steps[i]
-        this.steps.splice(i + 1, 0, { id: randomUUID(), prompt: s.prompt, newSession: s.newSession, status: 'pending' })
+        const scheduledAt = s.scheduledAt && s.scheduledAt > Date.now() ? s.scheduledAt : undefined
+        this.steps.splice(i + 1, 0, { id: randomUUID(), prompt: s.prompt, newSession: s.newSession, scheduledAt, status: 'pending' })
         break
       }
       case 'move': {
@@ -276,12 +341,12 @@ export class ChainRunner extends EventEmitter {
       case 'reset': {
         const s = find(op.id)
         if (!s || ACTIVE.has(s.status)) return null
-        Object.assign(s, { status: 'pending', startedAt: undefined, endedAt: undefined, note: undefined })
+        this.resetStep(s)
         break
       }
       case 'resetAll':
         if (this.isBusy) return 'Cannot reset while the chain is running'
-        for (const s of this.steps) Object.assign(s, { status: 'pending', startedAt: undefined, endedAt: undefined, note: undefined })
+        for (const s of this.steps) this.resetStep(s)
         this.currentStepId = null
         this.phase = 'idle'
         this.message = ''
@@ -298,20 +363,94 @@ export class ChainRunner extends EventEmitter {
     return null
   }
 
-  /** Replace the whole queue (loading a chain file). */
-  replaceSteps(steps: { prompt: string; newSession?: boolean }[]): string | null {
+  private resetStep(s: Step): void {
+    Object.assign(s, { status: 'pending', startedAt: undefined, endedAt: undefined, note: undefined })
+    // A time that has passed would make the step fire right away.
+    if (s.scheduledAt !== undefined && s.scheduledAt <= Date.now()) s.scheduledAt = undefined
+  }
+
+  /** Replace the whole queue (loading a chain file). Never starts by itself, even with scheduled steps. */
+  replaceSteps(steps: { prompt: string; newSession?: boolean; time?: string }[]): string | null {
     if (this.isBusy) return 'Cannot load a chain while the chain is running'
     this.steps = steps
       .filter((s) => typeof s.prompt === 'string' && s.prompt.trim())
-      .map((s) => ({ id: randomUUID(), prompt: s.prompt.trim(), newSession: !!s.newSession, status: 'pending' as const }))
+      .map((s) => ({
+        id: randomUUID(),
+        prompt: s.prompt.trim(),
+        newSession: !!s.newSession,
+        scheduledAt: (typeof s.time === 'string' && nextOccurrence(s.time)) || undefined,
+        status: 'pending' as const
+      }))
+    this.armedSince = null
     this.currentStepId = null
     this.phase = 'idle'
     this.message = `Loaded a chain with ${this.steps.length} steps`
+    if (this.steps.some((s) => s.scheduledAt)) this.message += ' — press "Start" to activate the scheduled ones'
     this.changed()
     return null
   }
 
   // ------------------------------------------------------------ execution
+
+  /** Run `step` now, or wait for its scheduled time (checkSchedule takes over). */
+  private runOrWait(step: Step, g: number): void {
+    if (step.scheduledAt === undefined || step.scheduledAt <= Date.now()) {
+      void this.runStep(step, g)
+      return
+    }
+    this.clearTimer()
+    this.phase = 'scheduled'
+    this.currentStepId = step.id
+    this.waitIndex = this.indexOf(step)
+    this.message = this.waitMessage(step)
+    this.log?.line(this.message)
+    this.changed()
+  }
+
+  private waitMessage(step: Step): string {
+    return `${this.label(step)} is scheduled for ${formatWhen(step.scheduledAt!)} — waiting`
+  }
+
+  /**
+   * Runs every second. Compares against the clock instead of using one long
+   * timer, so edits to the queue and system sleep need no special handling.
+   */
+  private checkSchedule(): void {
+    if (this.phase !== 'scheduled' && this.phase !== 'idle' && this.phase !== 'completed') return
+    const now = Date.now()
+    const due = this.steps
+      .filter((s) => this.isArmed(s) && s.scheduledAt! <= now)
+      .sort((a, b) => a.scheduledAt! - b.scheduledAt!)[0]
+
+    if (this.phase === 'scheduled') {
+      const cur = this.steps.find((s) => s.id === this.currentStepId)
+      if (cur) this.waitIndex = this.indexOf(cur)
+      const next = due ?? this.nextFrom(this.waitIndex)
+      if (!next) return this.finish()
+      const waiting = next.scheduledAt !== undefined && next.scheduledAt > now
+      if (waiting && next === cur && this.message === this.waitMessage(next)) return
+      if (!waiting && this.userTurnRunning()) return
+      return this.runOrWait(next, this.gen)
+    }
+
+    if (!due || this.userTurnRunning()) return
+    if (!this.sm.cwd) {
+      this.armedSince = null
+      this.message = `${this.label(due)} is due, but no working folder is selected — pick one and press "Start"`
+      this.notify('error', 'Chain Prompt: scheduled step not sent', this.message)
+      return this.changed()
+    }
+    this.begin(due)
+  }
+
+  /**
+   * claude is busy with something typed in the terminal; a scheduled prompt waits for it.
+   * An Esc interrupt fires no hook, so a silent terminal also counts as finished.
+   */
+  private userTurnRunning(): boolean {
+    const session = this.sm.current
+    return this.turnOpen && !!session?.alive && Date.now() - session.lastOutputAt < 5000
+  }
 
   private async runStep(step: Step, g: number): Promise<void> {
     const cancelled = () => g !== this.gen
@@ -407,6 +546,8 @@ export class ChainRunner extends EventEmitter {
     if (ev.event === 'UserPromptSubmit') {
       this.promptCount.set(ev.launchId, (this.promptCount.get(ev.launchId) ?? 0) + 1)
     }
+    if (ev.event === 'UserPromptSubmit') this.turnOpen = true
+    else if (['Stop', 'StopFailure', 'SessionStart', 'SessionEnd'].includes(ev.event)) this.turnOpen = false
     const step = this.activeStep()
     if (!step) return
 
@@ -456,7 +597,7 @@ export class ChainRunner extends EventEmitter {
     if (lastMessage) this.log?.block('  Claude last message:', lastMessage)
     this.log?.writeSummary(this.steps)
 
-    const next = this.nextRunnable(this.indexOf(step) + 1)
+    const next = this.nextFrom(this.indexOf(step) + 1)
     // Also covers a stall-pause: the step finished late, but stay paused.
     if (this.pauseRequested || this.phase === 'paused') {
       this.pauseRequested = false
@@ -473,13 +614,13 @@ export class ChainRunner extends EventEmitter {
       this.timer = null
       if (g !== this.gen) return
       // Look up again: the queue may have changed during the delay.
-      const n = this.nextRunnable(this.indexOf(step) + 1) ?? this.nextRunnable(0)
+      const n = this.nextFrom(this.indexOf(step) + 1) ?? this.nextRunnable(0)
       if (!n) return this.finish()
       if (this.pauseRequested) {
         this.pauseRequested = false
         return this.enterPaused('Chain paused')
       }
-      void this.runStep(n, g)
+      this.runOrWait(n, g)
     }, delay)
   }
 
@@ -542,6 +683,7 @@ export class ChainRunner extends EventEmitter {
 
   dispose(): void {
     clearInterval(this.watchdog)
+    clearInterval(this.scheduler)
     this.clearTimer()
   }
 }

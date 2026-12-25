@@ -109,6 +109,7 @@ pre {
   color: var(--muted);
   white-space: nowrap;
 }
+.pill[data-state='scheduled'],
 .pill[data-state='running'],
 .pill[data-state='starting'] {
   color: var(--st-running);
@@ -264,12 +265,14 @@ textarea:focus {
 }
 .composer-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   justify-content: space-between;
 }
 .check {
   display: inline-flex;
+  white-space: nowrap;
   align-items: center;
   gap: 6px;
   cursor: pointer;
@@ -277,6 +280,14 @@ textarea:focus {
 }
 .check input {
   accent-color: var(--accent);
+}
+
+.time-input {
+  padding: 3px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--text);
 }
 
 .queue-bar {
@@ -442,6 +453,11 @@ textarea:focus {
   border-radius: 4px;
   background: color-mix(in srgb, var(--st-interrupted) 18%, transparent);
   color: var(--st-interrupted);
+}
+.tag.time {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+  white-space: nowrap;
 }
 .card-actions {
   display: flex;

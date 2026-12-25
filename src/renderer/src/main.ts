@@ -1,5 +1,6 @@
 import './styles.css'
 import type { AppState, ChainState } from '../../shared/types'
+import { nextOccurrence } from '../../shared/schedule'
 import { $, h, run, toast } from './dom'
 import { icons } from './icons'
 import { renderQueue, tickElapsed } from './queue'
@@ -10,6 +11,7 @@ import logoUrl from '../../../docs/logo.svg'
 const STATE_LABEL: Record<ChainState, string> = {
   idle: 'Ready',
   starting: 'Starting',
+  scheduled: 'Scheduled',
   running: 'Running',
   waiting_user: 'Needs you',
   pausing: 'Pausing',
@@ -70,9 +72,14 @@ function setupStaticUi(openSettings: () => void): void {
   const add = async () => {
     const prompt = ta.value
     if (!prompt.trim()) return ta.focus()
-    const ok = await run(window.api.queueOp({ type: 'add', prompt, newSession: $<HTMLInputElement>('#new-session').checked }))
+    const time = $<HTMLInputElement>('#new-time')
+    const scheduledAt = nextOccurrence(time.value) ?? undefined
+    const ok = await run(
+      window.api.queueOp({ type: 'add', prompt, newSession: $<HTMLInputElement>('#new-session').checked, scheduledAt })
+    )
     if (ok) {
       ta.value = ''
+      time.value = ''
       $<HTMLInputElement>('#new-session').checked = false
       ta.focus()
     }
@@ -156,11 +163,11 @@ function render(s: AppState): void {
   $('#chain-message').title = c.message
 
   // Controls
-  const busy = ['starting', 'running', 'waiting_user', 'pausing'].includes(c.state)
+  const busy = ['scheduled', 'starting', 'running', 'waiting_user', 'pausing'].includes(c.state)
   const runnable = c.steps.some((x) => ['pending', 'interrupted', 'error'].includes(x.status))
   const set = (id: string, enabled: boolean) => (($(id) as HTMLButtonElement).disabled = !enabled)
   set('#btn-start', !busy && c.state !== 'paused' && runnable)
-  set('#btn-pause', ['starting', 'running', 'waiting_user'].includes(c.state))
+  set('#btn-pause', ['scheduled', 'starting', 'running', 'waiting_user'].includes(c.state))
   set('#btn-resume', c.state === 'paused' || c.state === 'pausing')
   set('#btn-stop', busy || c.state === 'paused')
   set('#btn-skip', runnable)

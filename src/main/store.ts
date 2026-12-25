@@ -8,6 +8,8 @@ export interface PersistedState {
   cwd: string | null
   mode: SessionMode
   steps: Step[]
+  /** False when scheduled steps are on hold (after Stop or loading a file). */
+  scheduleArmed: boolean
 }
 
 const MAX_RECENT = 10
@@ -22,7 +24,7 @@ export class Store {
   }
 
   private load(): PersistedState {
-    const empty: PersistedState = { settings: { ...DEFAULT_SETTINGS }, recentFolders: [], cwd: null, mode: 'new', steps: [] }
+    const empty: PersistedState = { settings: { ...DEFAULT_SETTINGS }, recentFolders: [], cwd: null, mode: 'new', steps: [], scheduleArmed: true }
     try {
       if (!existsSync(this.file)) return empty
       const raw = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<PersistedState>
@@ -31,7 +33,8 @@ export class Store {
         recentFolders: Array.isArray(raw.recentFolders) ? raw.recentFolders.filter((f) => typeof f === 'string') : [],
         cwd: typeof raw.cwd === 'string' ? raw.cwd : null,
         mode: raw.mode === 'continue' ? 'continue' : 'new',
-        steps: Array.isArray(raw.steps) ? raw.steps.filter((s) => s && typeof s.prompt === 'string' && typeof s.id === 'string') : []
+        steps: Array.isArray(raw.steps) ? raw.steps.filter((s) => s && typeof s.prompt === 'string' && typeof s.id === 'string') : [],
+        scheduleArmed: raw.scheduleArmed !== false
       }
     } catch {
       return empty

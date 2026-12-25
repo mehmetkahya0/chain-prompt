@@ -11,6 +11,7 @@ import {
   type SessionMode,
   type Settings
 } from '../shared/types'
+import { toTimeOfDay } from '../shared/schedule'
 import { SessionManager } from './core/sessionManager'
 import { ChainRunner } from './core/chainRunner'
 import { logsDir } from './core/runLog'
@@ -45,9 +46,9 @@ function send(channel: string, ...args: unknown[]): void {
 
 const broadcast = () => send(IPC.stateChanged, appState())
 
-/** Keep the machine awake while a chain is in flight. */
+/** Keep the machine awake while a chain is in flight or a scheduled step is coming up. */
 function updatePowerBlocker(): void {
-  const want = chain.isBusy || chain.state === 'paused'
+  const want = chain.isBusy || chain.state === 'paused' || chain.hasUpcoming
   if (want && blockerId === null) blockerId = powerSaveBlocker.start('prevent-app-suspension')
   if (!want && blockerId !== null) {
     powerSaveBlocker.stop(blockerId)
@@ -70,16 +71,18 @@ function queueOutput(d: string): void {
 }
 
 function wireCore(): void {
-  chain.restore(store.data.steps)
+  chain.restore(store.data.steps, store.data.scheduleArmed)
   sm.cwd = store.data.cwd && existsSync(store.data.cwd) ? store.data.cwd : null
   sm.mode = store.data.mode
 
   chain.on('change', () => {
     store.data.steps = chain.steps
+    store.data.scheduleArmed = chain.scheduleArmed
     store.save()
     updatePowerBlocker()
     broadcast()
   })
+  updatePowerBlocker()
   sm.on('change', broadcast)
   sm.on('data', queueOutput)
   sm.on('reset', () => {
@@ -167,7 +170,11 @@ function registerIpc(): void {
       format: 'chain-prompt',
       version: 1,
       name: basename(r.filePath).replace(/(\.chain)?\.json$/i, ''),
-      steps: chain.steps.map((s) => ({ prompt: s.prompt, newSession: s.newSession }))
+      steps: chain.steps.map((s) => ({
+        prompt: s.prompt,
+        newSession: s.newSession,
+        time: s.scheduledAt ? toTimeOfDay(s.scheduledAt) : undefined
+      }))
     }
     writeFileSync(r.filePath, JSON.stringify(file, null, 2))
     return null
@@ -185,8 +192,8 @@ function registerIpc(): void {
       // Accept our format, or a bare array of strings / {prompt} objects.
       const list: unknown[] = Array.isArray(raw) ? raw : Array.isArray(raw?.steps) ? raw.steps : []
       const steps = list
-        .map((s) => (typeof s === 'string' ? { prompt: s } : (s as { prompt?: unknown; newSession?: unknown })))
-        .filter((s): s is { prompt: string; newSession?: boolean } => !!s && typeof s.prompt === 'string')
+        .map((s) => (typeof s === 'string' ? { prompt: s } : (s as { prompt?: unknown; newSession?: unknown; time?: unknown })))
+        .filter((s): s is { prompt: string; newSession?: boolean; time?: string } => !!s && typeof s.prompt === 'string')
       if (!steps.length) return 'No steps found in the file'
       return chain.replaceSteps(steps)
     } catch (e) {

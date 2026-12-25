@@ -76,12 +76,13 @@ session at any time, exactly as in your own terminal.
 | ⏯️ | **Full control** | Start, Pause (after the current step), Resume, Stop (interrupts claude with Esc), Skip next. |
 | 🙋 | **Waits for you** | Permission prompts and input requests (`Notification` hook) switch the chain to *Needs you* and notify you. |
 | 🧹 | **Fresh context per step** | Optional *new session* per step, via `/clear` or a full claude restart. |
+| ⏰ | **Scheduled prompts** | Give a step a time (*Send at 15:00*). The chain waits at it, or starts by itself if it isn't running. |
 | 🔐 | **Permission modes** | Default, `acceptEdits`, or `bypassPermissions` (with a risk warning), passed as `--permission-mode`. |
 | 💾 | **Templates** | Save and load chains as JSON. The last queue is persisted automatically. |
 | 🛟 | **Crash-safe** | Close the app mid-step and the step reopens as *Interrupted*. Press Start to resume from it. |
 | 🚨 | **Auto-pause on trouble** | API errors (`StopFailure`), claude exiting, a prompt claude never accepted, or a stall (no output for N minutes) all pause the chain and point at the step. |
 | 🔔 | **Notifications** | Desktop notifications plus optional [ntfy](https://ntfy.sh) push to your phone. |
-| ☕ | **Stays awake** | `powerSaveBlocker` prevents system sleep while a chain is active. |
+| ☕ | **Stays awake** | `powerSaveBlocker` prevents system sleep while a chain is active or a scheduled step is coming up. |
 | 📝 | **Run logs** | Per-run `.log` and `.json` files with timings and claude's last message for every step, in `<folder>/.chain-prompt/logs/`. |
 | 📁 | **Recent folders** | Native folder picker plus a dropdown of the last 10 folders. Switching folders starts a fresh session. |
 
@@ -247,6 +248,7 @@ npm run build:dir    # unpacked app only (faster, no installer)
    - **New session** restarts claude from scratch. **Continue session** starts `claude --continue`.
 2. **Add prompts**: type into the composer and press **Add** (or <kbd>Ctrl</kbd>+<kbd>Enter</kbd>, <kbd>⌘</kbd>+<kbd>Enter</kbd> on macOS). Tick
    **Run in a new session** to reset the context before that step.
+   Set **Send at** to send the prompt at a certain time (see [Scheduled prompts](#scheduled-prompts)).
 3. **Arrange**: drag cards by their grip (⋮⋮) to reorder. Hover a card to edit ✎, duplicate ⧉, delete 🗑, or reset ↺.
 4. **Start**: the chain sends step 1, waits for claude to finish, then sends step 2, and so on.
    If no claude session is running, one is opened automatically.
@@ -261,6 +263,21 @@ npm run build:dir    # unpacked app only (faster, no installer)
 | ⏯ **Resume** | Continues from where the chain stopped. A failed step is retried. |
 | ⏹ **Stop** | Sends <kbd>Esc</kbd> to interrupt claude's current turn and marks the step *Interrupted*. |
 | ⏭ **Skip** | Marks the next pending step as *Skipped*. It is also allowed while a step is running. |
+
+### Scheduled prompts
+
+Pick a time in **Send at** when adding or editing a step. It means the next time the clock shows that time: today,
+or tomorrow if it has already passed. It fires once, not every day.
+
+- **Chain not running:** at that time the chain starts at this step and continues with the steps below it. Unscheduled
+  steps above it stay pending. If you are using claude in the terminal at that moment, the prompt waits for that turn to end.
+- **Chain running:** the queue order is kept. The chain waits at the step until its time. If earlier steps take longer,
+  the step is sent as soon as they are done. While waiting, another scheduled step that is due first goes first.
+- **Paused:** nothing is sent until you press **Resume**.
+- **Stop** also puts scheduled steps on hold, until you press **Start** or schedule something new. The same goes for steps
+  loaded from a file.
+- **The app must be open.** A time missed while it was closed is not sent on the next launch; press **Start** to run it.
+  If the computer was asleep, the step is sent when it wakes up.
 
 ### Step statuses
 
@@ -307,6 +324,7 @@ Use **Save** and **Load** (in the queue toolbar) to keep reusable chains as JSON
 | `name` | string | no | Display name. The file name is used when saving. |
 | `steps[].prompt` | string | **yes** | The prompt text. Multi-line text is fine. |
 | `steps[].newSession` | boolean | no | Reset the context before this step. |
+| `steps[].time` | string | no | Send at this local time, e.g. `"15:00"`. See [Scheduled prompts](#scheduled-prompts). |
 
 A bare array of strings (`["first prompt", "second prompt"]`) also loads. A ready-to-use template is available at
 [`examples/feature-workflow.chain.json`](examples/feature-workflow.chain.json).
@@ -347,7 +365,7 @@ Open with the ⚙ button in the top-right corner. Changes apply the next time cl
 | A step seems stuck (stall warning) | ✅ | high |
 | claude is waiting for a folder-trust or login confirmation at start-up | ✅ | high |
 
-**Sleep prevention:** while a chain is running, waiting, or paused, Electron's
+**Sleep prevention:** while a chain is running, waiting, or paused, or a scheduled step is coming up, Electron's
 `powerSaveBlocker('prevent-app-suspension')` keeps the machine awake. It is released when the chain completes
 or is stopped.
 
@@ -526,7 +544,7 @@ flowchart LR
 
 ```
 src/
-├─ shared/             types, IPC channel names, preload API contract
+├─ shared/             types, time helpers, IPC channel names, preload API contract
 ├─ main/
 │  ├─ index.ts         window, IPC handlers, persistence, powerSaveBlocker
 │  ├─ store.ts         <userData>/state.json (debounced, atomic writes)
@@ -551,6 +569,12 @@ docs/                  logo and screenshots used in this README
 stateDiagram-v2
     [*] --> Ready
     Ready --> Starting: Start
+    Ready --> Starting: scheduled time
+    Ready --> Scheduled: Start (next step has a later time)
+    Running --> Scheduled: Stop → next step has a later time
+    Scheduled --> Starting: scheduled time
+    Scheduled --> Paused: Pause
+    Scheduled --> Ready: Stop button
     Starting --> Running: SessionStart + prompt accepted
     Running --> NeedsYou: Notification (permission / input)
     NeedsYou --> Running: PostToolUse
@@ -562,7 +586,7 @@ stateDiagram-v2
     Running --> Completed: Stop on last step
     Running --> Ready: Stop button (Esc)
     Paused --> Ready: Stop button
-    Completed --> Starting: Start (new steps)
+    Completed --> Starting: Start (new steps) / scheduled time
 ```
 
 ## Cross-platform notes
@@ -589,7 +613,7 @@ npm run test:e2e -- <trusted-folder>       # drives the real Electron app with P
 
 | Suite | Needs claude | What it proves |
 |---|---|---|
-| `test:unit` | no | 30 checks: chaining on `Stop`, ignoring stale `Stop`, permission → *Needs you* → back to running, pause/resume, stop (Esc), skip, `StopFailure`, `SessionEnd`, stall auto-pause, restore as *Interrupted*, reorder and duplicate. |
+| `test:unit` | no | 48 checks: chaining on `Stop`, ignoring stale `Stop`, permission → *Needs you* → back to running, pause/resume, stop (Esc), skip, `StopFailure`, `SessionEnd`, stall auto-pause, restore as *Interrupted*, reorder and duplicate, scheduled steps. |
 | `test:chain` | yes | Every `Stop` hook triggers the next prompt, a multi-line prompt arrives intact, steps run strictly in order, logs are written, and `/clear` really resets the context (step 3 answers `UNKNOWN`). |
 | `test:e2e` | yes | Adds 3 prompts through the UI, runs them, checks all cards are *Done* and the terminal shows the reply, captures the README screenshots, then quits mid-step, relaunches, and checks the step is *Interrupted*. |
 
