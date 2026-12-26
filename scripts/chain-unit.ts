@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DEFAULT_SETTINGS, sanitizeBudget, sanitizeStepConfig, type Budget, type Settings, type Step } from '../src/shared/types'
 import { formatWhen, nextOccurrence, toTimeOfDay } from '../src/shared/schedule'
+import { setLanguage, t } from '../src/shared/i18n'
 import { promptsFromMarkdown } from '../src/shared/markdown'
 import { parseSteps, pipeInvocation } from '../src/main/core/generate'
 import { renderPrompt, variableNames } from '../src/shared/variables'
@@ -72,6 +73,8 @@ class FakeSession extends EventEmitter {
 }
 
 let failures = 0
+/** Every message, note and notification of the chains below; checked for translations at the end. */
+const shown = new Set<string>()
 function ok(cond: boolean, name: string) {
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}`)
   if (!cond) failures++
@@ -81,7 +84,14 @@ function setup(n: number, extra: Partial<Settings> = {}, vars: Record<string, st
   const sm = new FakeSession()
   const settings: Settings = { ...DEFAULT_SETTINGS, stepDelayMs: 20, retryMax: 0, ...extra }
   const notices: NoticeKind[] = []
-  const chain = new ChainRunner(sm as unknown as SessionManager, () => settings, (k) => notices.push(k), { getVariables: () => vars, getBudget: () => budget })
+  const chain = new ChainRunner(sm as unknown as SessionManager, () => settings, (k, title, body) => {
+    notices.push(k)
+    shown.add(title).add(body)
+  }, { getVariables: () => vars, getBudget: () => budget })
+  chain.on('change', () => {
+    shown.add(chain.message)
+    for (const s of chain.steps) if (s.note) shown.add(s.note)
+  })
   for (let i = 1; i <= n; i++) chain.applyQueueOp({ type: 'add', prompt: `prompt ${i}` })
   const st = () => chain.steps.map((s) => s.status).join(',')
   // Wait until the i-th prompt of this test was sent and accepted by "claude".
@@ -707,5 +717,15 @@ async function newFeatureTests() {
     const st = new Store(file).data
     ok(st.workspaces.length === 1 && st.workspaces[0].cwd === '/x' && st.workspaces[0].mode === 'continue' && st.workspaces[0].steps.length === 1, 'old single-folder state migrates to one tab')
     ok(st.settings.stepDelayMs === 5 && st.settings.retryMax === DEFAULT_SETTINGS.retryMax, 'settings merge with new defaults')
+  }
+
+  {
+    setLanguage('tr')
+    // Left-over English app words show a part that was not translated.
+    const english = /\b(Step|steps?|failed|reached|waiting|paused|pausing|running|done|chain|claude (may|is|asked))\b/
+    const bad = [...shown].filter((s) => s && english.test(t(s).replace(/Chain Prompt|API Error: .*/g, '')))
+    for (const s of bad) console.log(`      ${JSON.stringify(s)} -> ${JSON.stringify(t(s))}`)
+    ok(shown.size > 40 && !bad.length, `every message of the tests above is translated (${shown.size})`)
+    setLanguage('en')
   }
 }

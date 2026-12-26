@@ -15,7 +15,7 @@ const TEXT_FIELDS = [
 ] as const
 const CHECKS = ['desktopNotifications', 'ntfyEnabled', 'detectQuestions', 'gitCheckpoints'] as const
 const NUMBERS = ['idleTimeoutMin', 'retryMax', 'retryDelaySec', 'commandTimeoutMin'] as const
-const SELECTS = ['newSessionMethod', 'hookTransport', 'gitFinishAction'] as const
+const SELECTS = ['language', 'newSessionMethod', 'hookTransport', 'gitFinishAction'] as const
 
 /** Wire the settings <dialog>. `get` returns the latest settings from main. */
 export function setupSettings(get: () => Settings): () => void {

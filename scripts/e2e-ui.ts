@@ -22,7 +22,7 @@ writeFileSync(join(userData, 'state.json'), JSON.stringify({
   cwd: repo, recentFolders: [repo], mode: 'new',
   steps: [{ id: 'a', prompt: 'Old step from v1 state', newSession: false, status: 'done', startedAt: Date.now() - 65000, endedAt: Date.now() - 1000,
     output: 'All done. I changed 3 files.', usage: { inputTokens: 1200, outputTokens: 3400, cacheWriteTokens: 0, cacheReadTokens: 50000, costUsd: 0.12, models: ['claude-opus-5-5'] }, diffStat: '3 files changed, 42 insertions(+), 7 deletions(-)', checkpoint: 'deadbeef' }],
-  settings: { desktopNotifications: false }
+  settings: { desktopNotifications: false, language: 'en' }
 }))
 const errors: string[] = []
 const results: [string, boolean][] = []
@@ -144,6 +144,45 @@ async function main() {
   await page.waitForSelector('#history-dialog[open]')
   await page.click('#history-dialog button[value="cancel"]')
 
+  // Budget
+  await page.click('#btn-budget')
+  await page.fill('#budget-form input[name="cost"]', '2.5')
+  await page.fill('#budget-form input[name="minutes"]', '90')
+  await page.locator('#budget-dialog').screenshot({ path: join(shots, '9-budget.png') })
+  await page.click('#budget-dialog button[value="save"]')
+  await page.waitForFunction(() => document.querySelector('#btn-budget')?.classList.contains('on'))
+  check('budget set', (await page.getAttribute('#btn-budget', 'title')) === 'Budget: $2.5 · 90 min')
+
+  // Create steps from Markdown: preview, edit, add
+  const before = (await page.$$('#queue .card')).length
+  await page.click('#btn-import')
+  await page.check('#import-form input[value="markdown"]')
+  await page.fill('#import-form textarea[name="markdown"]', '# Plan\n- First\n  - detail\n- [x] Finished\n- Second\n- Third')
+  await page.click('#import-preview')
+  check('markdown preview', (await page.$$('#import-steps li')).length === 3 && (await page.inputValue('#import-steps li:first-child textarea')) === 'First\n- detail')
+  await page.fill('#import-steps li:nth-child(2) textarea', 'Second, edited')
+  await page.click('#import-steps li:nth-child(3) .icon-btn')
+  await page.locator('#import-dialog').screenshot({ path: join(shots, '10-import.png') })
+  check('only the buttons of the current page show', (await page.isVisible('#import-add')) && !(await page.isVisible('#import-preview')))
+  await page.click('#import-add')
+  await page.waitForFunction((n) => document.querySelectorAll('#queue .card').length === n, before + 2)
+  check('previewed steps added, nothing started', ((await page.textContent('#queue')) ?? '').includes('Second, edited') && (await page.textContent('#chain-state')) === 'Ready')
+
+  // Switching the language reloads the window and keeps the unsent prompt
+  await page.fill('#new-prompt', 'unsent draft')
+  await page.click('#btn-settings')
+  await page.selectOption('select[name="language"]', 'tr')
+  await page.click('#settings-dialog button[value="save"]')
+  await page.waitForFunction(() => document.documentElement.lang === 'tr' && document.querySelector('#chain-state')?.textContent === 'Hazır')
+  check('Turkish UI', (await page.textContent('#btn-start')) === 'Başlat' && (await page.getAttribute('#btn-settings', 'title')) === 'Ayarlar')
+  check('draft kept', (await page.inputValue('#new-prompt')) === 'unsent draft')
+  await page.screenshot({ path: join(shots, '11-main-tr.png') })
+  for (const [i, name] of ['settings', 'import', 'budget', 'templates'].entries()) {
+    await page.click(`#btn-${name}`)
+    await page.locator(`#${name}-dialog`).screenshot({ path: join(shots, `${12 + i}-${name}-tr.png`) })
+    await page.keyboard.press('Escape')
+  }
+
   await page.screenshot({ path: join(shots, '8-main.png') })
   await app.close()
 
@@ -152,7 +191,7 @@ async function main() {
   const p2 = await app2.firstWindow()
   await p2.waitForSelector('.tab')
   await p2.waitForTimeout(500)
-  check('tabs persisted', (await p2.$$('.tab')).length === 2)
+  check('tabs and language persisted', (await p2.textContent('#chain-state')) === 'Hazır' && (await p2.$$('.tab')).length === 2)
   await p2.click('.tab:nth-child(1)')
   await p2.waitForTimeout(200)
   check('schedule + variables persisted', (await p2.isVisible('#schedule-badge')) && !(await p2.isVisible('#variables-bar .var-chip.missing')))

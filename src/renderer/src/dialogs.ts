@@ -2,17 +2,18 @@ import { BUSY_STATES, type RunDetail, type RunStepRecord, type RunSummary, type 
 import { BUILTIN_TEMPLATES } from '../../shared/templates'
 import { BUILTIN_VARIABLES } from '../../shared/variables'
 import { promptsFromMarkdown } from '../../shared/markdown'
-import { $, fmtCost, fmtDuration, h, run, toast } from './dom'
+import { t } from '../../shared/i18n'
+import { $, dateLocale, fmtCost, fmtDuration, h, run, toast } from './dom'
 import { icons } from './icons'
 
 type GetWs = () => WorkspaceState | undefined
 
 const pad = (n: number) => String(n).padStart(2, '0')
-const toLocalInput = (t: number) => {
-  const d = new Date(t)
+const toLocalInput = (at: number) => {
+  const d = new Date(at)
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
-const fmtDate = (iso: string) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' }) : '–')
+const fmtDate = (iso: string) => (iso ? new Date(iso).toLocaleString(dateLocale(), { dateStyle: 'short', timeStyle: 'short' }) : '–')
 
 // ------------------------------------------------------------- templates
 
@@ -20,21 +21,21 @@ export function setupTemplates(getWs: GetWs, afterLoad: () => void): () => void 
   const dialog = $<HTMLDialogElement>('#templates-dialog')
   const list = $('#template-list')
   list.replaceChildren(
-    ...BUILTIN_TEMPLATES.map((t, i) => {
-      const use = h('button', { class: 'btn primary small', type: 'button' }, 'Use')
+    ...BUILTIN_TEMPLATES.map((tpl, i) => {
+      const use = h('button', { class: 'btn primary small', type: 'button' }, t('Use'))
       use.addEventListener('click', async () => {
         const ws = getWs()
         if (!ws) return
         if (await run(window.api.applyTemplate(ws.id, i))) {
           dialog.close()
-          if (t.variables?.length) afterLoad()
+          if (tpl.variables?.length) afterLoad()
         }
       })
-      const steps = t.steps.map((s, n) => `${n + 1}. ${s.prompt.split('\n')[0]}`).join('\n')
+      const steps = tpl.steps.map((s, n) => `${n + 1}. ${s.prompt.split('\n')[0]}`).join('\n')
       return h(
         'li',
         { class: 'template' },
-        h('div', {}, h('strong', {}, t.name), h('span', { class: 'muted small' }, ` · ${t.steps.length} steps`), h('p', { class: 'muted small' }, t.description)),
+        h('div', {}, h('strong', {}, t(tpl.name)), h('span', { class: 'muted small' }, ` · ${t(`${tpl.steps.length} steps`)}`), h('p', { class: 'muted small' }, t(tpl.description ?? ''))),
         h('span', { class: 'spacer' }),
         h('span', { class: 'template-steps', title: steps }, 'ⓘ'),
         use
@@ -70,12 +71,12 @@ export function setupImport(getWs: GetWs): () => void {
 
   const kind = () => (form.elements.namedItem('kind') as RadioNodeList).value
   const say = (text: string, error = false) => {
-    status.textContent = text
+    status.textContent = t(text)
     status.classList.toggle('error', error)
   }
   const count = () => {
     const n = list.children.length
-    add.textContent = `Add ${n} steps`
+    add.textContent = t(`Add ${n} steps`)
     add.disabled = !n
   }
   const show = (steps: { prompt: string; newSession: boolean }[] | null) => {
@@ -86,12 +87,12 @@ export function setupImport(getWs: GetWs): () => void {
     count()
   }
   const row = (s: { prompt: string; newSession: boolean }) => {
-    const ta = h('textarea', { rows: String(Math.min(8, Math.max(2, s.prompt.split('\n').length))), 'aria-label': 'Prompt' })
+    const ta = h('textarea', { rows: String(Math.min(8, Math.max(2, s.prompt.split('\n').length))), 'aria-label': t('Prompt') })
     ta.value = s.prompt
     const box = h('input', { type: 'checkbox' })
     box.checked = s.newSession
-    const del = h('button', { class: 'icon-btn', type: 'button', title: 'Delete', 'aria-label': 'Delete', html: icons.trash })
-    const li = h('li', {}, ta, h('div', { class: 'composer-row' }, h('label', { class: 'check' }, box, ' Run in a new session'), h('span', { class: 'spacer' }), del))
+    const del = h('button', { class: 'icon-btn', type: 'button', title: t('Delete'), 'aria-label': t('Delete'), html: icons.trash })
+    const li = h('li', {}, ta, h('div', { class: 'composer-row' }, h('label', { class: 'check' }, box, ` ${t('Run in a new session')}`), h('span', { class: 'spacer' }), del))
     del.addEventListener('click', () => {
       li.remove()
       count()
@@ -167,7 +168,7 @@ export function setupImport(getWs: GetWs): () => void {
 export function setupVariables(getWs: GetWs): () => void {
   const dialog = $<HTMLDialogElement>('#variables-dialog')
   const fields = $('#variables-fields')
-  $('#builtin-vars').replaceChildren(...BUILTIN_VARIABLES.map((v) => h('li', {}, h('code', {}, `{{${v.name}}}`), ` — ${v.description}`)))
+  $('#builtin-vars').replaceChildren(...BUILTIN_VARIABLES.map((v) => h('li', {}, h('code', {}, `{{${v.name}}}`), ` — ${t(v.description)}`)))
   let wsId = ''
 
   dialog.addEventListener('close', async () => {
@@ -185,11 +186,11 @@ export function setupVariables(getWs: GetWs): () => void {
     fields.replaceChildren(
       ...(ws.variables.length
         ? ws.variables.map((v) => {
-            const ta = h('textarea', { rows: '2', 'data-name': v.name, placeholder: v.description ?? '' }) as HTMLTextAreaElement
+            const ta = h('textarea', { rows: '2', 'data-name': v.name, placeholder: t(v.description ?? '') }) as HTMLTextAreaElement
             ta.value = v.value
-            return h('label', { class: 'var-field' }, h('span', {}, h('code', {}, `{{${v.name}}}`), v.description ? h('small', { class: 'muted' }, ` ${v.description}`) : null), ta)
+            return h('label', { class: 'var-field' }, h('span', {}, h('code', {}, `{{${v.name}}}`), v.description ? h('small', { class: 'muted' }, ` ${t(v.description)}`) : null), ta)
           })
-        : [h('p', { class: 'muted' }, 'No variables yet. Write {{name}} in a prompt to add one.')])
+        : [h('p', { class: 'muted' }, t('No variables yet. Write {{name}} in a prompt to add one.'))])
     )
     dialog.showModal()
     fields.querySelector<HTMLTextAreaElement>('textarea')?.focus()
@@ -209,9 +210,9 @@ export function setupSchedule(getWs: GetWs): () => void {
     if (!wsId) return
     if (dialog.returnValue === 'clear') await run(window.api.setSchedule(wsId, null))
     if (dialog.returnValue !== 'save') return
-    const t = new Date(at.value).getTime()
-    if (!Number.isFinite(t)) return void run(Promise.resolve('Invalid date'))
-    await run(window.api.setSchedule(wsId, { at: t, daily: daily.checked }))
+    const time = new Date(at.value).getTime()
+    if (!Number.isFinite(time)) return void run(Promise.resolve('Invalid date'))
+    await run(window.api.setSchedule(wsId, { at: time, daily: daily.checked }))
   })
 
   return () => {
@@ -262,20 +263,20 @@ const STATUS_MARK: Record<string, string> = { done: '✓', error: '✕', skipped
 function stepRow(s: RunStepRecord): HTMLElement[] {
   const out = s.output
     ? (() => {
-        const d = h('details', {}, h('summary', {}, 'reply'), h('pre', { class: 'output' }, s.output))
+        const d = h('details', {}, h('summary', {}, t('reply')), h('pre', { class: 'output' }, s.output))
         return d
       })()
     : null
   return [
     h('tr', { class: `st-${s.status}` },
       h('td', {}, String(s.index)),
-      h('td', { title: s.status }, `${STATUS_MARK[s.status] ?? ''} ${s.status}`),
+      h('td', { title: t(s.status) }, `${STATUS_MARK[s.status] ?? ''} ${t(s.status)}`),
       h('td', { class: 'prompt-cell', title: s.prompt }, s.prompt.split('\n')[0]),
       h('td', {}, s.durationMs !== null ? fmtDuration(s.durationMs) : '–'),
       h('td', {}, s.costUsd !== null ? fmtCost(s.costUsd) : '–'),
       h('td', { class: 'small muted' }, s.diffStat ?? '')
     ),
-    ...(s.note || out ? [h('tr', { class: 'sub' }, h('td', {}), h('td', { colspan: '5' }, s.note ? h('div', { class: 'note' }, s.note) : null, out))] : [])
+    ...(s.note || out ? [h('tr', { class: 'sub' }, h('td', {}), h('td', { colspan: '5' }, s.note ? h('div', { class: 'note' }, t(s.note)) : null, out))] : [])
   ]
 }
 
@@ -283,10 +284,10 @@ function detailView(r: RunDetail): HTMLElement {
   return h(
     'div',
     {},
-    h('h3', {}, r.name || 'Run', h('span', { class: 'muted small' }, ` · ${fmtDate(r.startedAt)}`)),
-    h('p', { class: 'muted small' }, `${r.done}/${r.stepCount} done · ${r.failed} failed · ${fmtDuration(r.durationMs)}${r.costUsd !== null ? ` · ${fmtCost(r.costUsd)}` : ''}`),
+    h('h3', {}, t(r.name || 'Run'), h('span', { class: 'muted small' }, ` · ${fmtDate(r.startedAt)}`)),
+    h('p', { class: 'muted small' }, `${t(`${r.done}/${r.stepCount} done`)} · ${t(`${r.failed} failed`)} · ${fmtDuration(r.durationMs)}${r.costUsd !== null ? ` · ${fmtCost(r.costUsd)}` : ''}`),
     h('table', { class: 'runs' },
-      h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Status'), h('th', {}, 'Prompt'), h('th', {}, 'Time'), h('th', {}, 'Cost'), h('th', {}, 'Changes'))),
+      h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, t('Status')), h('th', {}, t('Prompt')), h('th', {}, t('Time')), h('th', {}, t('Cost')), h('th', {}, t('Changes')))),
       h('tbody', {}, ...r.steps.flatMap(stepRow))
     )
   )
@@ -318,12 +319,12 @@ function compareView(a: RunDetail, b: RunDetail): HTMLElement {
   return h(
     'div',
     {},
-    h('h3', {}, 'Comparison'),
+    h('h3', {}, t('Comparison')),
     h('table', { class: 'runs' },
-      h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Prompt'), h('th', {}, `A · ${fmtDate(a.startedAt)}`), h('th', {}, `B · ${fmtDate(b.startedAt)}`), h('th', {}, 'Δ time'))),
+      h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, t('Prompt')), h('th', {}, `A · ${fmtDate(a.startedAt)}`), h('th', {}, `B · ${fmtDate(b.startedAt)}`), h('th', {}, t('Δ time')))),
       h('tbody', {}, ...rows),
       h('tfoot', {}, h('tr', {},
-        h('td', {}), h('td', {}, 'Total'),
+        h('td', {}), h('td', {}, t('Total')),
         h('td', {}, `${a.done}/${a.stepCount} · ${fmtDuration(a.durationMs)}${a.costUsd !== null ? ` · ${fmtCost(a.costUsd)}` : ''}`),
         h('td', {}, `${b.done}/${b.stepCount} · ${fmtDuration(b.durationMs)}${b.costUsd !== null ? ` · ${fmtCost(b.costUsd)}` : ''}`),
         h('td', { class: 'muted' }, delta(a.durationMs, b.durationMs, fmtDuration))
@@ -362,10 +363,10 @@ export function setupHistory(getWs: GetWs): () => void {
     cache.clear()
     $('#history-folder').textContent = ws.session.cwd
     const runs: RunSummary[] = await window.api.listRuns(ws.id)
-    detail.replaceChildren(h('p', { class: 'muted' }, runs.length ? 'Pick a run.' : 'No runs in this folder yet.'))
+    detail.replaceChildren(h('p', { class: 'muted' }, t(runs.length ? 'Pick a run.' : 'No runs in this folder yet.')))
     list.replaceChildren(
       ...runs.map((r) => {
-        const box = h('input', { type: 'checkbox', 'aria-label': 'Compare' }) as HTMLInputElement
+        const box = h('input', { type: 'checkbox', 'aria-label': t('Compare') }) as HTMLInputElement
         box.addEventListener('click', (e) => e.stopPropagation())
         box.addEventListener('change', () => {
           if (box.checked) {
@@ -383,15 +384,15 @@ export function setupHistory(getWs: GetWs): () => void {
           { 'data-file': r.file, tabindex: '0' },
           box,
           h('div', {},
-            h('div', {}, h('strong', {}, r.name || 'Run'), h('span', { class: 'muted small' }, ` ${fmtDate(r.startedAt)}`)),
-            h('div', { class: 'muted small' }, `${r.done}/${r.stepCount} done${r.failed ? ` · ${r.failed} failed` : ''} · ${fmtDuration(r.durationMs)}${r.costUsd !== null ? ` · ${fmtCost(r.costUsd)}` : ''}`)
+            h('div', {}, h('strong', {}, t(r.name || 'Run')), h('span', { class: 'muted small' }, ` ${fmtDate(r.startedAt)}`)),
+            h('div', { class: 'muted small' }, `${t(`${r.done}/${r.stepCount} done`)}${r.failed ? ` · ${t(`${r.failed} failed`)}` : ''} · ${fmtDuration(r.durationMs)}${r.costUsd !== null ? ` · ${fmtCost(r.costUsd)}` : ''}`)
           )
         )
         const open = async () => {
           list.querySelectorAll('li.active').forEach((n) => n.classList.remove('active'))
           li.classList.add('active')
           const d = await load(r.file)
-          detail.replaceChildren(d ? detailView(d) : h('p', { class: 'muted' }, 'Could not read this run.'))
+          detail.replaceChildren(d ? detailView(d) : h('p', { class: 'muted' }, t('Could not read this run.')))
         }
         li.addEventListener('click', () => void open())
         li.addEventListener('keydown', (e) => e.key === 'Enter' && void open())
@@ -412,7 +413,7 @@ export interface Shortcut {
 export function setupShortcutsHelp(list: Shortcut[]): () => void {
   const dialog = $<HTMLDialogElement>('#shortcuts-dialog')
   $('#shortcuts-table').replaceChildren(
-    ...list.map((s) => h('tr', {}, h('td', {}, ...s.keys.split(' ').map((k) => h('kbd', {}, k))), h('td', {}, s.label)))
+    ...list.map((s) => h('tr', {}, h('td', {}, ...s.keys.split(' ').map((k) => h('kbd', {}, k))), h('td', {}, t(s.label))))
   )
   return () => dialog.showModal()
 }

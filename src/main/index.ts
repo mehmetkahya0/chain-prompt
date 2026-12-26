@@ -14,6 +14,7 @@ import {
   type SessionMode,
   type Settings
 } from '../shared/types'
+import { language, resolveLanguage, setLanguage, t } from '../shared/i18n'
 import { BUILTIN_TEMPLATES } from '../shared/templates'
 import { toTimeOfDay } from '../shared/schedule'
 import { HookServer } from './core/hookServer'
@@ -53,9 +54,12 @@ function appState(): AppState {
   return {
     workspaces: workspaces.map((w) => w.state()),
     settings: store.data.settings,
+    language: language(),
     recentFolders: store.data.recentFolders
   }
 }
+
+const applyLanguage = () => setLanguage(resolveLanguage(store.data.settings.language, app.getLocale()))
 
 function send(channel: string, ...args: unknown[]): void {
   if (win && !win.isDestroyed()) win.webContents.send(channel, ...args)
@@ -160,6 +164,7 @@ function sanitizeSettings(patch: Partial<Settings>): Settings {
   const oneOf = <K extends keyof Settings>(k: K, allowed: Settings[K][]) => {
     if (!allowed.includes(next[k])) next[k] = DEFAULT_SETTINGS[k]
   }
+  oneOf('language', ['auto', 'en', 'tr'])
   oneOf('permissionMode', ['default', 'acceptEdits', 'bypassPermissions'])
   oneOf('newSessionMethod', ['clear', 'restart'])
   oneOf('hookTransport', ['curl', 'http'])
@@ -188,7 +193,7 @@ function registerIpc(): void {
   handle(IPC.pickFolder, async (id) => {
     const w = ws(id)
     const r = await dialog.showOpenDialog(win!, {
-      title: 'Choose working folder',
+      title: t('Choose working folder'),
       properties: ['openDirectory'],
       defaultPath: w.sm.cwd ?? store.data.recentFolders[0] ?? undefined
     })
@@ -203,6 +208,9 @@ function registerIpc(): void {
   handle(IPC.updateSettings, (patch: Partial<Settings>) => {
     store.data.settings = sanitizeSettings(patch ?? {})
     store.save()
+    const before = language()
+    applyLanguage()
+    if (language() !== before) win?.webContents.reload()
     for (const w of workspaces) void w.refreshGit()
     broadcast()
     return null
@@ -217,9 +225,9 @@ function registerIpc(): void {
     const w = ws(id)
     if (!w.chain.steps.length) return 'The queue is empty'
     const r = await dialog.showSaveDialog(win!, {
-      title: 'Save chain',
+      title: t('Save chain'),
       defaultPath: `${(w.name || 'my-chain').replace(/[^\w.-]+/g, '-')}.chain.json`,
-      filters: [{ name: 'Chain Prompt chain', extensions: ['json'] }]
+      filters: [{ name: t('Chain Prompt chain'), extensions: ['json'] }]
     })
     if (r.canceled || !r.filePath) return null
     const file: ChainFile = {
@@ -242,9 +250,9 @@ function registerIpc(): void {
   handle(IPC.loadChain, async (id) => {
     const w = ws(id)
     const r = await dialog.showOpenDialog(win!, {
-      title: 'Load chain',
+      title: t('Load chain'),
       properties: ['openFile'],
-      filters: [{ name: 'Chain Prompt chain', extensions: ['json'] }]
+      filters: [{ name: t('Chain Prompt chain'), extensions: ['json'] }]
     })
     if (r.canceled || !r.filePaths[0]) return null
     try {
@@ -258,14 +266,14 @@ function registerIpc(): void {
   })
 
   handle(IPC.applyTemplate, (id, index: number) => {
-    const t = BUILTIN_TEMPLATES[index]
-    if (!t) return 'Unknown template'
-    return ws(id).loadChain(t, t.name)
+    const template = BUILTIN_TEMPLATES[index]
+    if (!template) return 'Unknown template'
+    return ws(id).loadChain(template, template.name)
   })
 
   ipcMain.handle(IPC.openMarkdown, async () => {
     const r = await dialog.showOpenDialog(win!, {
-      title: 'Import Markdown',
+      title: t('Import Markdown'),
       properties: ['openFile'],
       filters: [{ name: 'Markdown', extensions: ['md', 'markdown', 'txt'] }]
     })
@@ -421,6 +429,7 @@ if (headless) {
     app.setAppUserModelId('com.chainprompt.app')
     // Packaged macOS builds use the .icns from the bundle; in dev the Dock would show Electron's icon.
     if (process.platform === 'darwin' && !app.isPackaged && existsSync(appIcon)) app.dock?.setIcon(appIcon)
+    applyLanguage()
     await hooks.start()
     for (const data of store.data.workspaces) addWorkspace(data)
     registerIpc()

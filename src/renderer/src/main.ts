@@ -1,7 +1,8 @@
 import './styles.css'
 import { BUSY_STATES as BUSY, type AppState, type BulkAction, type ChainCommand, type ChainState, type WorkspaceState } from '../../shared/types'
 import { nextOccurrence } from '../../shared/schedule'
-import { $, approxCost, confirmInline, h, isMac, run, toast } from './dom'
+import { language, setLanguage, t } from '../../shared/i18n'
+import { $, approxCost, confirmInline, dateLocale, h, isMac, run, toast, translateDom } from './dom'
 import { icons } from './icons'
 import { chainCost, renderQueue, tickElapsed, type QueueView } from './queue'
 import { mountTerminal, type TerminalView } from './terminal'
@@ -30,13 +31,13 @@ const active = (): WorkspaceState | undefined => state?.workspaces.find((w) => w
 const wsId = () => active()?.id ?? ''
 
 function label(btn: HTMLElement, icon: string, text: string): void {
-  btn.innerHTML = `${icon}<span>${text}</span>`
+  btn.innerHTML = `${icon}<span>${t(text)}</span>`
 }
 
 const basename = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p
 
 function tabLabel(w: WorkspaceState): string {
-  return w.name || (w.session.cwd ? basename(w.session.cwd) : 'New tab')
+  return w.name || (w.session.cwd ? basename(w.session.cwd) : t('New tab'))
 }
 
 function chain(cmd: ChainCommand): void {
@@ -105,7 +106,7 @@ function setupStaticUi(openSettings: () => void): void {
     ['#btn-add-tab', icons.plus, 'New tab']
   ] as const) {
     $(id).innerHTML = icon
-    $(id).setAttribute('aria-label', name)
+    $(id).setAttribute('aria-label', t(name))
   }
 
   const openTemplates = setupTemplates(active, () => setTimeout(openVariables, 120))
@@ -233,7 +234,7 @@ function toggleSelect(on = !view.selecting): void {
 function renderBulkBar(): void {
   const bar = $('#bulk-bar')
   bar.hidden = !view.selecting
-  $('#bulk-count').textContent = `${view.selected.size} selected`
+  $('#bulk-count').textContent = t(`${view.selected.size} selected`)
 }
 
 function renderQueueNow(): void {
@@ -340,15 +341,15 @@ function renderTabs(s: AppState): void {
           role: 'tab',
           'aria-selected': w.id === wsId() ? 'true' : 'false',
           tabindex: '0',
-          title: `${w.session.cwd ?? 'No folder'} — ${STATE_LABEL[w.chain.state]}`,
+          title: `${w.session.cwd ?? t('No folder')} — ${t(STATE_LABEL[w.chain.state])}`,
           'data-state': w.chain.state
         },
         h('span', { class: 'tab-dot' }),
         h('span', { class: 'tab-label' }, tabLabel(w)),
-        w.schedule ? h('span', { class: 'tab-sched', title: 'Scheduled', html: icons.clock }) : null
+        w.schedule ? h('span', { class: 'tab-sched', title: t('Scheduled'), html: icons.clock }) : null
       )
       if (s.workspaces.length > 1) {
-        const close = h('button', { class: 'tab-close', type: 'button', title: busy ? 'Stop the chain first' : 'Close tab', 'aria-label': 'Close tab', html: icons.close, disabled: busy })
+        const close = h('button', { class: 'tab-close', type: 'button', title: t(busy ? 'Stop the chain first' : 'Close tab'), 'aria-label': t('Close tab'), html: icons.close, disabled: busy })
         close.addEventListener('click', (e) => {
           e.stopPropagation()
           void closeTab(w.id)
@@ -377,15 +378,14 @@ function render(s: AppState): void {
   // Header status
   const pill = $('#chain-state')
   pill.dataset.state = c.state
-  pill.textContent = STATE_LABEL[c.state]
-  $('#chain-message').textContent = c.message
-  $('#chain-message').title = c.message
+  pill.textContent = t(STATE_LABEL[c.state])
+  $('#chain-message').textContent = $('#chain-message').title = t(c.message)
   const badge = $('#schedule-badge')
   badge.hidden = !w.schedule
   if (w.schedule) {
     const d = new Date(w.schedule.at)
-    badge.innerHTML = `${icons.clock}<span>${d.toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}${w.schedule.daily ? ' · daily' : ''}</span>`
-    badge.title = `Starts ${d.toLocaleString()}${w.schedule.daily ? ', then every day' : ''} — click to change`
+    badge.innerHTML = `${icons.clock}<span>${d.toLocaleString(dateLocale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' })}${w.schedule.daily ? ` · ${t('daily')}` : ''}</span>`
+    badge.title = t(`Starts ${d.toLocaleString(dateLocale())}${w.schedule.daily ? ', then every day' : ''} — click to change`)
   }
 
   // Controls
@@ -404,23 +404,23 @@ function render(s: AppState): void {
   set('#btn-templates', !busy)
   set('#btn-logs', !!w.session.cwd)
   $('#btn-schedule').classList.toggle('on', !!w.schedule)
-  const limits = [w.budget?.maxCostUsd && `$${w.budget.maxCostUsd}`, w.budget?.maxMinutes && `${w.budget.maxMinutes} min`].filter(Boolean).join(' · ')
+  const limits = [w.budget?.maxCostUsd && `$${w.budget.maxCostUsd}`, w.budget?.maxMinutes && t(`${w.budget.maxMinutes} min`)].filter(Boolean).join(' · ')
   $('#btn-budget').classList.toggle('on', !!limits)
-  $('#btn-budget').title = limits ? `Budget: ${limits}` : 'Cost and time limits'
+  $('#btn-budget').title = limits ? `${t('Budget')}: ${limits}` : t('Cost and time limits')
 
   const done = c.steps.filter((x) => x.status === 'done').length
   const cost = chainCost(c)
   $('#queue-count').textContent = c.steps.length
-    ? `${c.steps.length} steps · ${done} done${cost !== null ? ` · ${approxCost(cost)}` : ''}`
-    : 'Queue is empty'
+    ? `${t(`${c.steps.length} steps · ${done} done`)}${cost !== null ? ` · ${approxCost(cost)}` : ''}`
+    : t('Queue is empty')
 
   // Variables bar
   const vbar = $('#variables-bar')
   vbar.hidden = !w.variables.length
   vbar.replaceChildren(
-    h('span', { class: 'muted small' }, 'Variables:'),
+    h('span', { class: 'muted small' }, t('Variables:')),
     ...w.variables.map((v) =>
-      h('span', { class: `var-chip${v.value.trim() ? '' : ' missing'}`, title: v.value || 'No value yet — click to fill in' }, `{{${v.name}}}`, v.value.trim() ? '' : ' ?')
+      h('span', { class: `var-chip${v.value.trim() ? '' : ' missing'}`, title: v.value || t('No value yet — click to fill in') }, `{{${v.name}}}`, v.value.trim() ? '' : ' ?')
     )
   )
 
@@ -430,17 +430,17 @@ function render(s: AppState): void {
   const sel = $<HTMLSelectElement>('#folder-select')
   const folders = w.session.cwd && !s.recentFolders.includes(w.session.cwd) ? [w.session.cwd, ...s.recentFolders] : s.recentFolders
   sel.replaceChildren(
-    ...(w.session.cwd ? [] : [h('option', { value: '' }, 'No folder selected')]),
+    ...(w.session.cwd ? [] : [h('option', { value: '' }, t('No folder selected'))]),
     ...folders.map((f) => h('option', { value: f }, f))
   )
   sel.value = w.session.cwd ?? ''
-  sel.title = w.session.cwd ?? 'No folder selected'
+  sel.title = w.session.cwd ?? t('No folder selected')
   sel.disabled = busy
 
   const status = $('#session-status')
   const st = !w.session.alive ? 'off' : w.session.claudeReady ? 'ready' : 'starting'
   status.dataset.status = st
-  status.textContent = st === 'off' ? 'No session' : st === 'ready' ? 'claude ready' : 'claude starting / needs confirmation'
+  status.textContent = t(st === 'off' ? 'No session' : st === 'ready' ? 'claude ready' : 'claude starting / needs confirmation')
   set('#btn-new-session', !!w.session.cwd && !busy)
   set('#btn-continue-session', !!w.session.cwd && !busy)
   set('#btn-folder', !busy)
@@ -448,13 +448,21 @@ function render(s: AppState): void {
 
   // Window title: the most urgent state across all tabs.
   const urgent = s.workspaces.find((x) => x.chain.state === 'waiting_user') ?? s.workspaces.find((x) => BUSY.includes(x.chain.state))
-  document.title = urgent ? `${STATE_LABEL[urgent.chain.state]} — Chain Prompt` : c.state === 'idle' ? 'Chain Prompt' : `${STATE_LABEL[c.state]} — Chain Prompt`
+  document.title = urgent ? `${t(STATE_LABEL[urgent.chain.state])} — Chain Prompt` : c.state === 'idle' ? 'Chain Prompt' : `${t(STATE_LABEL[c.state])} — Chain Prompt`
 }
 
 async function boot(): Promise<void> {
+  const initial = await window.api.getState()
+  setLanguage(initial.language)
+  document.documentElement.lang = language()
+  translateDom(document.body)
   const openSettings = setupSettings(() => state.settings)
   setupStaticUi(openSettings)
-  const initial = await window.api.getState()
+  // Main reloads the window when the language changes; keep the unsent prompt.
+  const draft = $<HTMLTextAreaElement>('#new-prompt')
+  draft.value = sessionStorage.getItem('draft') ?? ''
+  sessionStorage.removeItem('draft')
+  window.addEventListener('beforeunload', () => sessionStorage.setItem('draft', draft.value))
   render(initial)
   terminal = mountTerminal($('#terminal'))
   await terminal.attach(wsId())

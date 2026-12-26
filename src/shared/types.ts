@@ -1,5 +1,7 @@
 // Types shared by the main process, preload and renderer.
 
+import type { Language, LanguageSetting } from './i18n'
+
 export type StepStatus =
   | 'pending'
   | 'running'
@@ -144,6 +146,7 @@ export type HookTransport = 'http' | 'curl'
 export type GitFinishAction = 'none' | 'commit' | 'branch' | 'branchPush'
 
 export interface Settings {
+  language: LanguageSetting
   permissionMode: PermissionMode
   /** Command used to start Claude Code. */
   claudeCommand: string
@@ -180,6 +183,7 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
+  language: 'auto',
   permissionMode: 'default',
   claudeCommand: 'claude',
   extraArgs: '',
@@ -274,6 +278,8 @@ export interface WorkspaceState {
 export interface AppState {
   workspaces: WorkspaceState[]
   settings: Settings
+  /** Language in use, resolved from the setting and the system. */
+  language: Language
   recentFolders: string[]
 }
 
