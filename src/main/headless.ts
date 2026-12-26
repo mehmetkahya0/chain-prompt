@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
-import { DEFAULT_SETTINGS, type ChainFile, type GitFinishAction, type PermissionMode, type SessionMode, type Settings } from '../shared/types'
+import { DEFAULT_SETTINGS, sanitizeBudget, type Budget, type ChainFile, type GitFinishAction, type PermissionMode, type SessionMode, type Settings } from '../shared/types'
 import { HookServer } from './core/hookServer'
 import { SessionManager } from './core/sessionManager'
 import { ChainRunner, totalCost, type Notify } from './core/chainRunner'
@@ -23,12 +23,14 @@ Options:
   --delay <seconds>         Pause between steps (default: 2)
   --wait-user <minutes>     How long to wait when claude needs a human (default: 0 = fail at once)
   --detect-questions        Treat a turn ending in a question as "needs a human"
+  --max-cost <usd>          Pause when the estimated cost reaches this (overrides the file's budget)
+  --max-minutes <n>         Pause after this much working time (overrides the file's budget)
   --git-finish <action>     none | commit | branch | branchPush
   --no-checkpoints          Do not take git checkpoints
   --tui                     Mirror claude's terminal output to stdout
   -h, --help                Show this help
 
-Exit codes: 0 all steps done, 1 a step failed, 2 bad usage, 3 claude needed a human, 130 interrupted.`
+Exit codes: 0 all steps done, 1 a step failed, 2 bad usage, 3 claude needed a human, 4 budget used up, 130 interrupted.`
 
 export interface HeadlessOptions {
   file: string
@@ -38,6 +40,7 @@ export interface HeadlessOptions {
   model: string
   waitUserMin: number
   tui: boolean
+  budget: Budget
   settings: Settings
 }
 
@@ -51,6 +54,7 @@ export function parseHeadlessArgs(args: string[], base: Settings = DEFAULT_SETTI
     model: '',
     waitUserMin: 0,
     tui: false,
+    budget: {},
     // No human watches a headless run, so questions are not detected by default.
     settings: { ...base, desktopNotifications: false, detectQuestions: false }
   }
@@ -97,6 +101,13 @@ export function parseHeadlessArgs(args: string[], base: Settings = DEFAULT_SETTI
         case '--wait-user':
           o.waitUserMin = Math.max(0, Number(val()) || 0)
           break
+        case '--max-cost':
+        case '--max-minutes': {
+          const n = Number(val())
+          if (!(n > 0)) return `${a} needs a number above 0`
+          o.budget[a === '--max-cost' ? 'maxCostUsd' : 'maxMinutes'] = n
+          break
+        }
         case '--detect-questions':
           o.settings.detectQuestions = true
           break
@@ -150,6 +161,8 @@ export async function runHeadless(o: HeadlessOptions, notify: Notify, out: (line
   Object.assign(vars, o.vars)
 
   const settings = o.settings
+  const fromFile = sanitizeBudget(file.budget)
+  const budget = sanitizeBudget({ ...fromFile, ...o.budget })
   const hooks = new HookServer()
   await hooks.start()
   const sm = new SessionManager(() => settings, hooks)
@@ -157,7 +170,7 @@ export async function runHeadless(o: HeadlessOptions, notify: Notify, out: (line
   sm.mode = o.mode
   sm.setSize(120, 40)
   const name = (typeof file.name === 'string' && file.name) || basename(o.file).replace(/(\.chain)?\.json$/i, '')
-  const chain = new ChainRunner(sm, () => settings, notify, { getVariables: () => vars, getName: () => name })
+  const chain = new ChainRunner(sm, () => settings, notify, { getVariables: () => vars, getBudget: () => budget, getName: () => name })
   const err = chain.replaceSteps((file.steps ?? []).map((s) => (o.model && s && typeof s === 'object' && !('model' in s) ? { ...s, model: o.model } : s)))
   const cleanup = async () => {
     chain.dispose()
@@ -229,8 +242,9 @@ export async function runHeadless(o: HeadlessOptions, notify: Notify, out: (line
       } else if (st === 'paused') {
         process.off('SIGINT', onSigint)
         out(`[${ts()}] chain paused: ${chain.message}`)
+        const code = chain.steps.some((s) => s.status === 'error') ? 1 : chain.budgetReached ? 4 : 3
         chain.stop()
-        done(chain.steps.some((s) => s.status === 'error') ? 1 : 3)
+        done(code)
       }
     })
     chain.start()

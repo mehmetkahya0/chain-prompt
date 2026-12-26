@@ -60,6 +60,7 @@
             <button id="btn-templates" class="btn ghost small" title="Start from a template"></button>
             <button id="btn-variables" class="btn ghost small" title="Chain variables"></button>
             <button id="btn-schedule" class="btn ghost small" title="Schedule the chain"></button>
+            <button id="btn-budget" class="btn ghost small" title="Cost and time limits"></button>
             <span class="sep" aria-hidden="true"></span>
             <button id="btn-save" class="btn ghost small" title="Save chain as JSON"></button>
             <button id="btn-load" class="btn ghost small" title="Load a JSON chain"></button>
@@ -231,6 +232,23 @@
           <span class="spacer"></span>
           <button value="cancel" class="btn ghost" formnovalidate>Cancel</button>
           <button value="save" class="btn primary">Schedule</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="budget-dialog" class="dialog">
+      <form method="dialog" id="budget-form">
+        <h2>Budget</h2>
+        <p class="muted small">The chain of this tab pauses when one run reaches a limit. Leave a field empty for no limit.</p>
+        <label>Estimated cost (USD) <input type="number" name="cost" min="0.01" step="any" placeholder="no limit" /></label>
+        <label>Working time (min) <input type="number" name="minutes" min="1" step="any" placeholder="no limit" /></label>
+        <label class="check"><input type="checkbox" name="hard" /> Interrupt the running step at once (otherwise it may finish)</label>
+        <p class="muted small">The cost is an estimate from API list prices without subagents, not your bill. Waiting for a usage limit does not count as working time.</p>
+        <div class="dialog-actions">
+          <button value="clear" class="btn ghost danger-ghost" formnovalidate>Remove limits</button>
+          <span class="spacer"></span>
+          <button value="cancel" class="btn ghost" formnovalidate>Cancel</button>
+          <button value="save" class="btn primary">Save</button>
         </div>
       </form>
     </dialog>

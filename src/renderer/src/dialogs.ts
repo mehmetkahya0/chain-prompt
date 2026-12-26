@@ -115,6 +115,33 @@ export function setupSchedule(getWs: GetWs): () => void {
   }
 }
 
+// ---------------------------------------------------------------- budget
+
+export function setupBudget(getWs: GetWs): () => void {
+  const dialog = $<HTMLDialogElement>('#budget-dialog')
+  const form = $<HTMLFormElement>('#budget-form')
+  const field = (name: string) => form.elements.namedItem(name) as HTMLInputElement
+  let wsId = ''
+
+  dialog.addEventListener('close', async () => {
+    if (!wsId || !['clear', 'save'].includes(dialog.returnValue)) return
+    const num = (name: string) => Number(field(name).value) || undefined
+    const budget = dialog.returnValue === 'clear' ? null : { maxCostUsd: num('cost'), maxMinutes: num('minutes'), hardStop: field('hard').checked }
+    await run(window.api.setBudget(wsId, budget))
+  })
+
+  return () => {
+    const ws = getWs()
+    if (!ws) return
+    wsId = ws.id
+    dialog.returnValue = ''
+    field('cost').value = String(ws.budget?.maxCostUsd ?? '')
+    field('minutes').value = String(ws.budget?.maxMinutes ?? '')
+    field('hard').checked = ws.budget?.hardStop ?? false
+    dialog.showModal()
+  }
+}
+
 // --------------------------------------------------------------- history
 
 const STATUS_MARK: Record<string, string> = { done: '✓', error: '✕', skipped: '⏵', interrupted: '⏸', pending: '◷', running: '◌', waiting: '🔔' }

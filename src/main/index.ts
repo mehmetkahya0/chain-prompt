@@ -6,6 +6,7 @@ import {
   DEFAULT_SETTINGS,
   stepConfigOf,
   type AppState,
+  type Budget,
   type ChainCommand,
   type ChainFile,
   type QueueOp,
@@ -229,6 +230,7 @@ function registerIpc(): void {
     if (w.variables.length) {
       file.variables = w.variables.map((v) => ({ name: v.name, description: v.description, default: v.value || undefined }))
     }
+    if (w.budget) file.budget = w.budget
     writeFileSync(r.filePath, JSON.stringify(file, null, 2))
     w.name = file.name ?? w.name
     persist()
@@ -270,6 +272,11 @@ function registerIpc(): void {
     const err = ws(id).setSchedule(s)
     updatePowerBlocker()
     return err
+  })
+
+  handle(IPC.setBudget, (id, b: Budget | null) => {
+    ws(id).setBudget(b)
+    return null
   })
 
   handle(IPC.rollback, (id, stepId: string) => ws(id).chain.rollback(stepId))

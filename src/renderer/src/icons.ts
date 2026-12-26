@@ -27,6 +27,7 @@ export const icons = {
   template: svg('<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/>'),
   braces: svg('<path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5a2 2 0 0 1 2-2 2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/>'),
   clock: svg('<circle cx="12" cy="13" r="8"/><polyline points="12 9 12 13 14 15"/><path d="M5 3 2 6"/><path d="m22 6-3-3"/>'),
+  budget: svg('<circle cx="12" cy="12" r="9"/><path d="M15 9.2A3 3 0 0 0 12.3 8c-1.6 0-2.8.8-2.8 2s1 1.7 2.6 2 2.8.9 2.8 2.1-1.3 2-2.9 2a3.3 3.3 0 0 1-2.9-1.3M12 6v2M12 16v2"/>'),
   select: svg('<rect x="3" y="3" width="18" height="18" rx="2"/><polyline points="8 12 11 15 16 9"/>'),
   undo: svg('<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>'),
   close: svg('<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>'),

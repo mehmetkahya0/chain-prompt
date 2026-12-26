@@ -238,6 +238,27 @@ export interface Schedule {
   daily: boolean
 }
 
+/** Limits for one run of a chain. An unset limit is off. */
+export interface Budget {
+  /** Estimated cost in USD. */
+  maxCostUsd?: number
+  /** Working time in minutes; waiting for a usage limit or a scheduled step does not count. */
+  maxMinutes?: number
+  /** Interrupt the running step at once instead of letting it finish. */
+  hardStop?: boolean
+}
+
+/** Drops malformed values; null when no limit is left. */
+export function sanitizeBudget(raw: unknown): Budget | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined)
+  const maxCostUsd = num(r.maxCostUsd)
+  const maxMinutes = num(r.maxMinutes)
+  if (maxCostUsd === undefined && maxMinutes === undefined) return null
+  return { maxCostUsd, maxMinutes, hardStop: r.hardStop === true }
+}
+
 /** One tab: a folder, its claude session and its chain. */
 export interface WorkspaceState {
   id: string
@@ -246,6 +267,7 @@ export interface WorkspaceState {
   session: SessionInfo
   variables: ChainVariable[]
   schedule: Schedule | null
+  budget: Budget | null
   isGitRepo: boolean
 }
 
@@ -261,6 +283,7 @@ export interface ChainFile {
   version: 1 | 2
   name?: string
   description?: string
+  budget?: Budget
   variables?: { name: string; description?: string; default?: string }[]
   /** `time` is a local time of day ("15:00"), resolved to its next occurrence on load. */
   steps: (Partial<StepConfig> & { prompt: string; time?: string })[]

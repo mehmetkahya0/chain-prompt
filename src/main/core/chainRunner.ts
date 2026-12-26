@@ -5,6 +5,7 @@ import {
   sanitizeStepConfig,
   stepConfigOf,
   STEP_CONFIG_KEYS,
+  type Budget,
   type ChainSnapshot,
   type ChainState,
   type QueueOp,
@@ -53,6 +54,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 export interface ChainRunnerOptions {
   /** User variables ({{name}}) of this chain. */
   getVariables?: () => Record<string, string>
+  /** Cost / time limits of this chain. */
+  getBudget?: () => Budget | null
   /** Display name for logs and notifications. */
   getName?: () => string
 }
@@ -91,6 +94,19 @@ export class ChainRunner extends EventEmitter {
   private limitWait = false
   /** When to stop believing that claude will continue by itself. */
   private limitDeadline = 0
+  /** Spent in this run: estimated USD, and working time in ms. */
+  private runCost = 0
+  private runMs = 0
+  private lastTick = Date.now()
+  private lastCostCheck = 0
+  /** Cost of the turn in progress, not yet part of runCost. */
+  private liveCost = 0
+  /** Spent when the current budget started counting (moves on when the user resumes past the limit). */
+  private budgetFrom = { cost: 0, ms: 0 }
+  /** Why the budget stops this run; null while within it. */
+  private budgetHit: string | null = null
+  private priceWarned = false
+  private transcript = ''
   /** Start of the current turn, for token usage. */
   private turnStartedAt = 0
   /** Transcript message ids already attributed to a step. */
@@ -127,7 +143,10 @@ export class ChainRunner extends EventEmitter {
     })
     this.watchdog = setInterval(() => this.checkIdle(), 5000)
     this.watchdog.unref?.()
-    this.scheduler = setInterval(() => this.checkSchedule(), 1000)
+    this.scheduler = setInterval(() => {
+      this.checkSchedule()
+      this.checkBudget()
+    }, 1000)
     this.scheduler.unref?.()
   }
 
@@ -157,6 +176,11 @@ export class ChainRunner extends EventEmitter {
   /** A step will start the chain by itself later (the machine should stay awake). */
   get hasUpcoming(): boolean {
     return this.steps.some((s) => this.isArmed(s))
+  }
+
+  /** The chain is paused (or about to pause) because its budget is used up. */
+  get budgetReached(): boolean {
+    return this.budgetHit !== null
   }
 
   get isBusy(): boolean {
@@ -302,6 +326,9 @@ export class ChainRunner extends EventEmitter {
     this.log = new RunLog(this.cwd!, this.opts.getName?.())
     this.emit('log', `Chain started — folder: ${this.cwd}`)
     this.pauseRequested = false
+    this.runCost = this.runMs = this.liveCost = 0
+    this.priceWarned = false
+    this.renewBudget()
     this.gen++
     void this.beginRun(step, this.gen)
   }
@@ -337,6 +364,8 @@ export class ChainRunner extends EventEmitter {
   }
 
   resume(): void {
+    // Going on past the limit is the user's decision; it grants the same amount again.
+    if (this.budgetHit) this.renewBudget()
     if (this.pauseRequested) {
       this.pauseRequested = false
       this.message = 'Resumed'
@@ -795,6 +824,7 @@ export class ChainRunner extends EventEmitter {
 
   private onHook(ev: HookEvent): void {
     const p = ev.payload
+    if (typeof p.transcript_path === 'string') this.transcript = p.transcript_path
     if (ev.event === 'UserPromptSubmit') {
       this.promptCount.set(ev.launchId, (this.promptCount.get(ev.launchId) ?? 0) + 1)
     }
@@ -855,7 +885,83 @@ export class ChainRunner extends EventEmitter {
     }
   }
 
+  /** Add what the turn has used so far to the step and to the run. */
+  private collectUsage(step: Step, transcript: string): void {
+    const u = transcript ? usageFromTranscript(transcript, this.turnStartedAt, Date.now(), this.countedMessages) : null
+    if (!u) return
+    step.usage = addUsage(step.usage, u)
+    this.liveCost = 0
+    if (u.costUsd === null) this.warnNoPrice(u.models)
+    else this.runCost += u.costUsd
+    this.checkBudget()
+  }
+
+  private warnNoPrice(models: string[]): void {
+    if (this.priceWarned || !this.opts.getBudget?.()?.maxCostUsd) return
+    this.priceWarned = true
+    const text = `The price of ${models.join(', ')} is unknown, so the cost limit cannot be checked`
+    this.line(text)
+    this.notify('attention', 'Chain Prompt: cost limit not checked', text)
+  }
+
+  private renewBudget(): void {
+    this.budgetHit = null
+    this.budgetFrom = { cost: this.runCost + this.liveCost, ms: this.runMs }
+  }
+
+  /** Runs every second and after each turn. */
+  private checkBudget(): void {
+    const now = Date.now()
+    // A long gap means the machine slept.
+    const elapsed = Math.min(now - this.lastTick, 5000)
+    this.lastTick = now
+    const working = ['starting', 'active', 'verifying', 'between'].includes(this.phase) && !this.limitWait
+    if (working) this.runMs += elapsed
+    const budget = this.opts.getBudget?.()
+    if (!budget || !this.isBusy || this.phase === 'scheduled' || this.budgetHit) return
+
+    // The transcript grows during a turn; look at it now and then.
+    if (budget.maxCostUsd && this.phase === 'active' && this.submitted && this.transcript && now - this.lastCostCheck > 15_000) {
+      this.lastCostCheck = now
+      const u = usageFromTranscript(this.transcript, this.turnStartedAt, now, new Set(this.countedMessages))
+      if (u?.costUsd === null) this.warnNoPrice(u.models)
+      this.liveCost = u?.costUsd ?? 0
+    }
+    const cost = this.runCost + this.liveCost - this.budgetFrom.cost
+    const ms = this.runMs - this.budgetFrom.ms
+    if (budget.maxCostUsd && cost >= budget.maxCostUsd) {
+      this.budgetHit = `cost limit reached (~$${cost.toFixed(2)} of $${budget.maxCostUsd.toFixed(2)})`
+    } else if (budget.maxMinutes && ms >= budget.maxMinutes * 60_000) {
+      this.budgetHit = `time limit reached (${budget.maxMinutes} min)`
+    } else return
+
+    this.line(`Budget: ${this.budgetHit}`)
+    const step = this.activeStep()
+    if (step && budget.hardStop) {
+      this.sm.write('\x1b') // Esc interrupts claude's current turn
+      this.killCommand()
+      return this.haltStep(step, `Budget: ${this.budgetHit}`)
+    }
+    if (step) {
+      // onTurnEnd / verify go on; scheduleNext pauses. Nothing to announce if this was the last step.
+      this.pauseRequested = true
+      this.message = `${this.budgetHit[0].toUpperCase()}${this.budgetHit.slice(1)} — pausing after the current step`
+      return this.changed()
+    }
+    this.gen++
+    this.clearTimer()
+    this.killCommand()
+    this.pauseForBudget()
+  }
+
+  private pauseForBudget(): void {
+    this.pauseRequested = false
+    this.enterPaused(`Chain paused: ${this.budgetHit} — press "Resume" to continue with the same budget again`)
+    this.notify('attention', 'Chain Prompt: budget used up', this.message)
+  }
+
   private onTurnFailure(step: Step, p: Record<string, unknown>): void {
+    this.collectUsage(step, String(p.transcript_path ?? ''))
     const type = String(p.error ?? p.error_type ?? 'unknown')
     const details = String(p.error_details ?? p.error_message ?? '')
     const shown = String(p.last_assistant_message ?? '')
@@ -936,10 +1042,7 @@ export class ChainRunner extends EventEmitter {
     // Finished after a stall-pause: complete the step, but stay paused afterwards.
     if (this.phase === 'paused') this.pauseRequested = true
     step.output = lastMessage.length > MAX_OUTPUT ? `${lastMessage.slice(0, MAX_OUTPUT)}\n…` : lastMessage
-    if (transcript) {
-      const u = usageFromTranscript(transcript, this.turnStartedAt, Date.now(), this.countedMessages)
-      if (u) step.usage = addUsage(step.usage, u)
-    }
+    this.collectUsage(step, transcript)
     if (lastMessage) this.block('  Claude last message:', lastMessage)
     if (this.getSettings().detectQuestions && looksLikeQuestion(lastMessage)) {
       step.status = 'waiting'
@@ -1016,6 +1119,10 @@ export class ChainRunner extends EventEmitter {
   /** Move on after `step` finished (done, skipped by condition, or failed with onError: skip). */
   private scheduleNext(step: Step, doneMessage: string): void {
     const next = this.nextFrom(this.indexOf(step) + 1)
+    if (this.budgetHit) {
+      if (next) return this.pauseForBudget()
+      this.pauseRequested = false
+    }
     // Also covers a stall-pause: the step finished late, but stay paused.
     if (this.pauseRequested || this.phase === 'paused') {
       this.pauseRequested = false

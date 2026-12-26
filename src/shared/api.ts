@@ -1,4 +1,4 @@
-import type { AppState, ChainCommand, QueueOp, RunDetail, RunSummary, Schedule, SessionMode, Settings } from './types'
+import type { AppState, Budget, ChainCommand, QueueOp, RunDetail, RunSummary, Schedule, SessionMode, Settings } from './types'
 
 /**
  * The API exposed to the renderer as `window.api`. Invoke calls resolve to an
@@ -14,6 +14,7 @@ export interface ChainPromptApi {
   applyTemplate(ws: string, index: number): Promise<string | null>
   setVariables(ws: string, values: Record<string, string>): Promise<string | null>
   setSchedule(ws: string, schedule: Schedule | null): Promise<string | null>
+  setBudget(ws: string, budget: Budget | null): Promise<string | null>
   rollback(ws: string, stepId: string): Promise<string | null>
   pickFolder(ws: string): Promise<string | null>
   setFolder(ws: string, folder: string): Promise<string | null>

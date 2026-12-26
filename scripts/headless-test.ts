@@ -93,6 +93,10 @@ async function main() {
     ok(code === 0 && /usage limit reached/.test(out) && /limit reset, claude continues/.test(out) && !/retrying/.test(out), 'usage limit: waits for claude to continue, sends nothing in between')
   }
   {
+    const { code, lines } = await run({ budget: { maxCostUsd: 50 }, steps: [{ prompt: 'a' }, { prompt: 'b' }] }, ['--max-cost', '0.001'])
+    ok(code === 4 && /cost limit reached/.test(lines.join('\n')), '--max-cost overrides the file; exit 4')
+  }
+  {
     const { code } = await run({ steps: [{ prompt: 'ASK' }] }, ['--detect-questions'])
     ok(code === 3, 'question in headless mode -> exit 3 (needs a human)')
   }

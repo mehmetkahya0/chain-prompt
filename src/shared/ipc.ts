@@ -11,6 +11,7 @@ export const IPC = {
   applyTemplate: 'chain:apply-template',
   setVariables: 'chain:set-variables',
   setSchedule: 'chain:set-schedule',
+  setBudget: 'chain:set-budget',
   rollback: 'chain:rollback',
   pickFolder: 'session:pick-folder',
   setFolder: 'session:set-folder',

@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { existsSync } from 'node:fs'
-import type { ChainFile, ChainVariable, Schedule, SessionMode, Settings, WorkspaceState } from '../shared/types'
+import { sanitizeBudget, type Budget, type ChainFile, type ChainVariable, type Schedule, type SessionMode, type Settings, type WorkspaceState } from '../shared/types'
 import { isBuiltinVariable, variableNames } from '../shared/variables'
 import { ChainRunner, type Notify } from './core/chainRunner'
 import { SessionManager } from './core/sessionManager'
@@ -18,6 +18,7 @@ export class Workspace extends EventEmitter {
   name: string
   variables: ChainVariable[]
   schedule: Schedule | null
+  budget: Budget | null
   isGitRepo = false
   readonly sm: SessionManager
   readonly chain: ChainRunner
@@ -28,11 +29,13 @@ export class Workspace extends EventEmitter {
     this.name = data.name
     this.variables = data.variables
     this.schedule = data.schedule
+    this.budget = data.budget
     this.sm = new SessionManager(getSettings, hooks)
     this.sm.cwd = data.cwd && existsSync(data.cwd) ? data.cwd : null
     this.sm.mode = data.mode
     this.chain = new ChainRunner(this.sm, getSettings, notify, {
       getVariables: () => Object.fromEntries(this.variables.map((v) => [v.name, v.value])),
+      getBudget: () => this.budget,
       getName: () => this.name
     })
     this.chain.restore(data.steps, data.scheduleArmed)
@@ -72,6 +75,7 @@ export class Workspace extends EventEmitter {
       session: this.sm.info(),
       variables: this.variables.map((v) => ({ ...v })),
       schedule: this.schedule,
+      budget: this.budget,
       isGitRepo: this.isGitRepo
     }
   }
@@ -85,7 +89,8 @@ export class Workspace extends EventEmitter {
       steps: this.chain.steps,
       variables: this.variables,
       schedule: this.schedule,
-      scheduleArmed: this.chain.scheduleArmed
+      scheduleArmed: this.chain.scheduleArmed,
+      budget: this.budget
     }
   }
 
@@ -125,9 +130,17 @@ export class Workspace extends EventEmitter {
       else this.variables.push(row)
     }
     this.syncVariables()
+    // A file without a budget must not run unlimited by surprise: keep the tab's own.
+    this.budget = sanitizeBudget(file.budget) ?? this.budget
     this.emit('persist')
     this.emit('change')
     return null
+  }
+
+  setBudget(b: Budget | null): void {
+    this.budget = sanitizeBudget(b)
+    this.emit('persist')
+    this.emit('change')
   }
 
   setSchedule(s: Schedule | null): string | null {

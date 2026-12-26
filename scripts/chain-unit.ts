@@ -6,10 +6,10 @@
  */
 import { EventEmitter } from 'node:events'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { DEFAULT_SETTINGS, sanitizeStepConfig, type Settings, type Step } from '../src/shared/types'
+import { DEFAULT_SETTINGS, sanitizeBudget, sanitizeStepConfig, type Budget, type Settings, type Step } from '../src/shared/types'
 import { formatWhen, nextOccurrence, toTimeOfDay } from '../src/shared/schedule'
 import { renderPrompt, variableNames } from '../src/shared/variables'
 import { ChainRunner, type NoticeKind } from '../src/main/core/chainRunner'
@@ -75,11 +75,11 @@ function ok(cond: boolean, name: string) {
   if (!cond) failures++
 }
 
-function setup(n: number, extra: Partial<Settings> = {}, vars: Record<string, string> = {}) {
+function setup(n: number, extra: Partial<Settings> = {}, vars: Record<string, string> = {}, budget: Budget | null = null) {
   const sm = new FakeSession()
   const settings: Settings = { ...DEFAULT_SETTINGS, stepDelayMs: 20, retryMax: 0, ...extra }
   const notices: NoticeKind[] = []
-  const chain = new ChainRunner(sm as unknown as SessionManager, () => settings, (k) => notices.push(k), { getVariables: () => vars })
+  const chain = new ChainRunner(sm as unknown as SessionManager, () => settings, (k) => notices.push(k), { getVariables: () => vars, getBudget: () => budget })
   for (let i = 1; i <= n; i++) chain.applyQueueOp({ type: 'add', prompt: `prompt ${i}` })
   const st = () => chain.steps.map((s) => s.status).join(',')
   // Wait until the i-th prompt of this test was sent and accepted by "claude".
@@ -530,6 +530,76 @@ async function newFeatureTests() {
   ok(parseUsageLimit('spend limit reached · resets Jan 1', at(13))?.resetsAt === new Date(2027, 0, 1).getTime(), 'limit reset: date in the next year')
   ok(parseUsageLimit(LIMIT, at(13))?.resetsAt === null && parseUsageLimit('API Error: Rate limit reached') === null, 'limit without a time / short API rate limit')
   ok(!showsLimitWait('Usage limit reached · wrapping up'), 'no wait footer, no wait')
+
+  // ---- budget
+  {
+    const dir = mkdtempSync(join(tmpdir(), 'chain-budget-'))
+    const transcript_path = join(dir, 't.jsonl')
+    writeFileSync(transcript_path, '')
+    let n = 0
+    // $0.20 per call: 10k output tokens of Opus 5.5.
+    const spend = (model = 'claude-opus-5-5') =>
+      appendFileSync(transcript_path, JSON.stringify({ type: 'assistant', timestamp: new Date().toISOString(), message: { id: `b${n++}`, model, usage: { output_tokens: 10_000 } } }) + '\n')
+    {
+      const { sm, chain, st, notices, running } = setup(4, {}, {}, { maxCostUsd: 0.3 })
+      const turn = async (i: number, model?: string) => {
+        await running(i)
+        spend(model)
+        sm.hook('Stop', { transcript_path })
+        await sleep(60)
+      }
+      chain.start()
+      await turn(1)
+      ok(chain.isBusy, 'budget: below the limit the chain goes on')
+      await turn(2)
+      ok(chain.state === 'paused' && st() === 'done,done,pending,pending' && /cost limit/.test(chain.message) && chain.budgetReached, 'budget: cost limit pauses after the step')
+      ok(notices.join() === 'attention', 'budget: notification')
+      chain.resume()
+      await turn(3)
+      ok(chain.isBusy && !chain.budgetReached, 'budget: Resume grants the same amount again')
+      await turn(4)
+      ok(chain.state === 'completed', 'budget: reaching it in the last step still completes the chain')
+      chain.dispose()
+    }
+    {
+      const { sm, chain, notices, running } = setup(2, {}, {}, { maxCostUsd: 0.1 })
+      chain.start()
+      await running(1)
+      spend('some-future-model')
+      sm.hook('Stop', { transcript_path })
+      await running(2)
+      ok(chain.isBusy && notices.join() === 'attention', 'budget: unknown price is reported, chain goes on')
+      chain.stop()
+      chain.dispose()
+    }
+    {
+      writeFileSync(transcript_path, '') // entries of the previous case are less than a second old
+      const { sm, chain, st, running } = setup(2, {}, {}, { maxCostUsd: 0.1, hardStop: true })
+      chain.start()
+      await running(1)
+      sm.hook('PostToolUse', { transcript_path })
+      spend()
+      await sleep(1200)
+      ok(chain.state === 'paused' && st() === 'interrupted,pending' && sm.writes.includes('\x1b'), 'budget: hard stop interrupts the running step')
+      chain.dispose()
+    }
+    {
+      const { sm, chain, running } = setup(2, {}, {}, { maxMinutes: 0.03 })
+      chain.start()
+      await running(1)
+      sm.hook('StopFailure', { error: 'rate_limit', last_assistant_message: LIMIT })
+      await sleep(2500)
+      ok(chain.state === 'waiting_limit', 'budget: waiting for a usage limit is not working time')
+      sm.hook('PostToolUse')
+      await sleep(3000)
+      ok(chain.state === 'pausing' && /[Tt]ime limit/.test(chain.message), 'budget: time limit lets the step finish')
+      sm.hook('Stop')
+      await sleep(60)
+      ok(chain.state === 'paused' && sm.pasted.length === 1, 'budget: and then pauses')
+      chain.dispose()
+    }
+    ok(sanitizeBudget({ maxCostUsd: -1, maxMinutes: 'x' }) === null && sanitizeBudget({ maxCostUsd: 2 })?.maxCostUsd === 2, 'sanitizeBudget')
+  }
 
   // ---- pure helpers
   ok(looksLikeQuestion('Done.\n\nShould I also update the docs?'), 'question: trailing ?')

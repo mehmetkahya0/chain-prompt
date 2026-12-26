@@ -6,7 +6,7 @@ import { icons } from './icons'
 import { chainCost, renderQueue, tickElapsed, type QueueView } from './queue'
 import { mountTerminal, type TerminalView } from './terminal'
 import { setupSettings } from './settings'
-import { setupHistory, setupSchedule, setupShortcutsHelp, setupTemplates, setupVariables, type Shortcut } from './dialogs'
+import { setupBudget, setupHistory, setupSchedule, setupShortcutsHelp, setupTemplates, setupVariables, type Shortcut } from './dialogs'
 import logoUrl from '../../../docs/logo.svg'
 
 const STATE_LABEL: Record<ChainState, string> = {
@@ -86,6 +86,7 @@ function setupStaticUi(openSettings: () => void): void {
   label($('#btn-templates'), icons.template, 'Templates')
   label($('#btn-variables'), icons.braces, 'Variables')
   label($('#btn-schedule'), icons.clock, 'Schedule')
+  label($('#btn-budget'), icons.budget, 'Budget')
   label($('#btn-save'), icons.save, 'Save')
   label($('#btn-load'), icons.open, 'Load')
   label($('#btn-reset-all'), icons.reset, 'Reset')
@@ -110,6 +111,7 @@ function setupStaticUi(openSettings: () => void): void {
   const openVariables = setupVariables(active)
   const openSchedule = setupSchedule(active)
   const openHistory = setupHistory(active)
+  const openBudget = setupBudget(active)
 
   $('#btn-start').addEventListener('click', () => chain('start'))
   $('#btn-pause').addEventListener('click', () => chain('pause'))
@@ -121,6 +123,7 @@ function setupStaticUi(openSettings: () => void): void {
   $('#variables-bar').addEventListener('click', openVariables)
   $('#btn-schedule').addEventListener('click', openSchedule)
   $('#schedule-badge').addEventListener('click', openSchedule)
+  $('#btn-budget').addEventListener('click', openBudget)
   $('#btn-save').addEventListener('click', () => void run(window.api.saveChain(wsId())))
   $('#btn-load').addEventListener('click', async () => {
     const before = active()?.chain.steps
@@ -399,6 +402,9 @@ function render(s: AppState): void {
   set('#btn-templates', !busy)
   set('#btn-logs', !!w.session.cwd)
   $('#btn-schedule').classList.toggle('on', !!w.schedule)
+  const limits = [w.budget?.maxCostUsd && `$${w.budget.maxCostUsd}`, w.budget?.maxMinutes && `${w.budget.maxMinutes} min`].filter(Boolean).join(' · ')
+  $('#btn-budget').classList.toggle('on', !!limits)
+  $('#btn-budget').title = limits ? `Budget: ${limits}` : 'Cost and time limits'
 
   const done = c.steps.filter((x) => x.status === 'done').length
   const cost = chainCost(c)

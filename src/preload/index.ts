@@ -19,6 +19,7 @@ const api: ChainPromptApi = {
   applyTemplate: (ws, index) => ipcRenderer.invoke(IPC.applyTemplate, ws, index),
   setVariables: (ws, values) => ipcRenderer.invoke(IPC.setVariables, ws, values),
   setSchedule: (ws, schedule) => ipcRenderer.invoke(IPC.setSchedule, ws, schedule),
+  setBudget: (ws, budget) => ipcRenderer.invoke(IPC.setBudget, ws, budget),
   rollback: (ws, stepId) => ipcRenderer.invoke(IPC.rollback, ws, stepId),
   pickFolder: (ws) => ipcRenderer.invoke(IPC.pickFolder, ws),
   setFolder: (ws, folder) => ipcRenderer.invoke(IPC.setFolder, ws, folder),

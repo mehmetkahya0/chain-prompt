@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { DEFAULT_SETTINGS, type ChainVariable, type Schedule, type SessionMode, type Settings, type Step } from '../shared/types'
+import { DEFAULT_SETTINGS, sanitizeBudget, type Budget, type ChainVariable, type Schedule, type SessionMode, type Settings, type Step } from '../shared/types'
 
 export interface PersistedWorkspace {
   id: string
@@ -14,6 +14,7 @@ export interface PersistedWorkspace {
   schedule: Schedule | null
   /** False when scheduled steps are on hold (after Stop or loading a file). */
   scheduleArmed: boolean
+  budget: Budget | null
 }
 
 export interface PersistedState {
@@ -25,7 +26,7 @@ export interface PersistedState {
 const MAX_RECENT = 10
 
 export function emptyWorkspace(cwd: string | null = null): PersistedWorkspace {
-  return { id: randomUUID(), name: '', cwd, mode: 'new', steps: [], variables: [], schedule: null, scheduleArmed: true }
+  return { id: randomUUID(), name: '', cwd, mode: 'new', steps: [], variables: [], schedule: null, scheduleArmed: true, budget: null }
 }
 
 function readSteps(raw: unknown): Step[] {
@@ -46,7 +47,8 @@ function readWorkspace(raw: Record<string, unknown>): PersistedWorkspace {
           .map((v) => ({ name: v.name, value: typeof v.value === 'string' ? v.value : '', description: v.description }))
       : [],
     schedule: sched && typeof sched.at === 'number' ? { at: sched.at, daily: !!sched.daily } : null,
-    scheduleArmed: raw.scheduleArmed !== false
+    scheduleArmed: raw.scheduleArmed !== false,
+    budget: sanitizeBudget(raw.budget)
   }
 }
 
