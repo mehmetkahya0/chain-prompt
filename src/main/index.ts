@@ -18,6 +18,7 @@ import { BUILTIN_TEMPLATES } from '../shared/templates'
 import { toTimeOfDay } from '../shared/schedule'
 import { HookServer } from './core/hookServer'
 import { getRun, listRuns, logsDir } from './core/runLog'
+import { generateSteps, type Generation } from './core/generate'
 import type { Notify } from './core/chainRunner'
 import { emptyWorkspace, Store } from './store'
 import { sendNotice } from './desktopNotifier'
@@ -261,6 +262,40 @@ function registerIpc(): void {
     if (!t) return 'Unknown template'
     return ws(id).loadChain(t, t.name)
   })
+
+  ipcMain.handle(IPC.openMarkdown, async () => {
+    const r = await dialog.showOpenDialog(win!, {
+      title: 'Import Markdown',
+      properties: ['openFile'],
+      filters: [{ name: 'Markdown', extensions: ['md', 'markdown', 'txt'] }]
+    })
+    const file = r.filePaths[0]
+    if (r.canceled || !file) return null
+    try {
+      if (statSync(file).size > 1024 * 1024) return { error: 'The file is larger than 1 MB' }
+      return { name: basename(file), text: readFileSync(file, 'utf8') }
+    } catch (e) {
+      return { error: `Could not read the file: ${(e as Error).message}` }
+    }
+  })
+
+  let generation: Generation | null = null
+  ipcMain.handle(IPC.generateSteps, async (_e, id, goal: unknown) => {
+    const cwd = workspaces.find((x) => x.id === id)?.sm.cwd
+    if (!cwd) return { error: 'Pick a folder first' }
+    if (typeof goal !== 'string' || !goal.trim()) return { error: 'Describe the goal first' }
+    generation?.cancel()
+    const g = (generation = generateSteps(goal, cwd, store.data.settings.claudeCommand || 'claude'))
+    try {
+      return { steps: await g.done }
+    } catch (e) {
+      return { error: (e as Error).message }
+    } finally {
+      if (generation === g) generation = null
+    }
+  })
+  ipcMain.handle(IPC.cancelGenerate, () => generation?.cancel())
+  app.on('will-quit', () => generation?.cancel())
 
   handle(IPC.setVariables, (id, values: Record<string, string>) => {
     if (!values || typeof values !== 'object') return 'Invalid variables'

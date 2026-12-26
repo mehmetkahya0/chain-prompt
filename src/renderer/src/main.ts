@@ -6,7 +6,7 @@ import { icons } from './icons'
 import { chainCost, renderQueue, tickElapsed, type QueueView } from './queue'
 import { mountTerminal, type TerminalView } from './terminal'
 import { setupSettings } from './settings'
-import { setupBudget, setupHistory, setupSchedule, setupShortcutsHelp, setupTemplates, setupVariables, type Shortcut } from './dialogs'
+import { setupBudget, setupHistory, setupImport, setupSchedule, setupShortcutsHelp, setupTemplates, setupVariables, type Shortcut } from './dialogs'
 import logoUrl from '../../../docs/logo.svg'
 
 const STATE_LABEL: Record<ChainState, string> = {
@@ -84,6 +84,7 @@ function setupStaticUi(openSettings: () => void): void {
   label($('#btn-skip'), icons.skip, 'Skip')
   label($('#btn-add'), icons.plus, 'Add')
   label($('#btn-templates'), icons.template, 'Templates')
+  label($('#btn-import'), icons.sparkle, 'Create steps')
   label($('#btn-variables'), icons.braces, 'Variables')
   label($('#btn-schedule'), icons.clock, 'Schedule')
   label($('#btn-budget'), icons.budget, 'Budget')
@@ -123,6 +124,7 @@ function setupStaticUi(openSettings: () => void): void {
   $('#variables-bar').addEventListener('click', openVariables)
   $('#btn-schedule').addEventListener('click', openSchedule)
   $('#schedule-badge').addEventListener('click', openSchedule)
+  $('#btn-import').addEventListener('click', setupImport(active))
   $('#btn-budget').addEventListener('click', openBudget)
   $('#btn-save').addEventListener('click', () => void run(window.api.saveChain(wsId())))
   $('#btn-load').addEventListener('click', async () => {

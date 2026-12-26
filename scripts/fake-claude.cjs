@@ -21,6 +21,16 @@ const arg = (name) => {
   const i = args.lastIndexOf(name)
   return i >= 0 ? args[i + 1] : undefined
 }
+if (args.includes('-p')) {
+  // Print mode, used by "Create steps": plan two steps for the goal on stdin.
+  const goal = readFileSync(0, 'utf8').trim().split('\n').pop()
+  if (goal === 'SLOW') return void setTimeout(() => {}, 60_000)
+  const readOnly = arg('--tools') === 'Read,Glob,Grep'
+  const steps = [{ prompt: `Plan: ${goal}` }, { prompt: readOnly ? 'Review' : 'NOT READ-ONLY', newSession: true }]
+  const result = goal === 'BAD' ? 'Sorry, no.' : 'Here you go:\n' + JSON.stringify(steps)
+  console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result }))
+  return
+}
 const settings = JSON.parse(readFileSync(arg('--settings'), 'utf8'))
 const model = arg('--model') || 'claude-sonnet-4-6'
 const sessionId = randomUUID()

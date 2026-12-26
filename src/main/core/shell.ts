@@ -15,6 +15,19 @@ export interface RunningCommand {
   kill(): void
 }
 
+/** Kill a child and everything it started. On macOS / Linux it must have been spawned `detached`. */
+export function killTree(child: ChildProcess): void {
+  if (child.exitCode !== null || child.signalCode !== null) return
+  try {
+    // Test runners and dev servers spawn their own children.
+    if (process.platform === 'win32' && child.pid) execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], () => {})
+    else if (child.pid) process.kill(-child.pid, 'SIGTERM')
+    else child.kill()
+  } catch {
+    child.kill()
+  }
+}
+
 /**
  * Run a user shell command (`when` / `verify`) in the working folder.
  * Uses a login shell on macOS/Linux so PATH from the user's profile (npm,
@@ -43,17 +56,7 @@ export function runCommand(command: string, cwd: string, opts: { timeoutMs: numb
   child.stdout?.on('data', append)
   child.stderr?.on('data', append)
 
-  const kill = () => {
-    if (child.exitCode !== null || child.signalCode !== null) return
-    try {
-      // Kill the whole tree: test runners and dev servers spawn their own children.
-      if (process.platform === 'win32' && child.pid) execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], () => {})
-      else if (child.pid) process.kill(-child.pid, 'SIGTERM')
-      else child.kill()
-    } catch {
-      child.kill()
-    }
-  }
+  const kill = () => killTree(child)
   const timer = opts.timeoutMs > 0 ? setTimeout(() => ((timedOut = true), kill()), opts.timeoutMs) : null
 
   const done = new Promise<CommandResult>((resolve) => {

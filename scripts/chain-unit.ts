@@ -11,6 +11,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DEFAULT_SETTINGS, sanitizeBudget, sanitizeStepConfig, type Budget, type Settings, type Step } from '../src/shared/types'
 import { formatWhen, nextOccurrence, toTimeOfDay } from '../src/shared/schedule'
+import { promptsFromMarkdown } from '../src/shared/markdown'
+import { parseSteps, pipeInvocation } from '../src/main/core/generate'
 import { renderPrompt, variableNames } from '../src/shared/variables'
 import { ChainRunner, type NoticeKind } from '../src/main/core/chainRunner'
 import type { LaunchOverrides, SessionManager } from '../src/main/core/sessionManager'
@@ -599,6 +601,24 @@ async function newFeatureTests() {
       chain.dispose()
     }
     ok(sanitizeBudget({ maxCostUsd: -1, maxMinutes: 'x' }) === null && sanitizeBudget({ maxCostUsd: 2 })?.maxCostUsd === 2, 'sanitizeBudget')
+  }
+
+  // ---- create steps
+  {
+    const md = ['---', 'tags: [x]', '---', '# Plan', '', 'Intro - not a step', '', '- [ ] Add login', '  - with tests', '    - and docs', '- [x] Done already', '  - its detail', '- Fix the', 'bug', '', '  ```sh', '  - not an item', '  ```', '', 'Closing words', '', '1. Numbered', '2) Other style', '---', '* [ ] ', ''].join('\r\n')
+    const p = promptsFromMarkdown(md)
+    ok(JSON.stringify(p) === JSON.stringify(['Add login\n- with tests\n  - and docs', 'Fix the\nbug\n\n```sh\n- not an item\n```', 'Numbered', 'Other style']), `Markdown list -> steps ${JSON.stringify(p)}`)
+    const s = promptsFromMarkdown('# Title\nintro\n## One\ntext\n### Sub\nmore\n## Two ##\n```\n## not\n```\n')
+    ok(JSON.stringify(s) === JSON.stringify(['One\ntext\n### Sub\nmore', 'Two\n```\n## not\n```']), `Markdown headings -> steps ${JSON.stringify(s)}`)
+    ok(promptsFromMarkdown('just text').length === 0 && promptsFromMarkdown('- [x] a').length === 0, 'Markdown without open steps')
+    const g = parseSteps('Sure:\n```json\n["a", {"prompt":" b ","newSession":true,"verify":"rm -rf /"}, {"prompt":""}]\n```')
+    ok(JSON.stringify(g) === '[{"prompt":"a","newSession":false},{"prompt":"b","newSession":true}]', 'planned steps: only prompt and newSession are taken')
+    const win = pipeInvocation("C:\\it's\\claude.cmd", 'win32')
+    ok(win.file === 'powershell.exe' && win.argv.at(-1)!.includes("| & 'C:\\it''s\\claude.cmd' '-p'") && win.argv.at(-1)!.includes("'Read,Glob,Grep'"), 'PowerShell command line')
+    const { chain } = setup(1)
+    chain.applyQueueOp({ type: 'addMany', steps: [{ prompt: 'x' }, { prompt: ' ' }, { prompt: 'y', newSession: true }] })
+    ok(chain.steps.length === 3 && chain.steps[2].newSession && chain.state === 'idle', 'addMany appends without starting')
+    chain.dispose()
   }
 
   // ---- pure helpers

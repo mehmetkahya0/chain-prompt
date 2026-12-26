@@ -12,6 +12,11 @@ export interface ChainPromptApi {
   saveChain(ws: string): Promise<string | null>
   loadChain(ws: string): Promise<string | null>
   applyTemplate(ws: string, index: number): Promise<string | null>
+  /** Let the user pick a Markdown file; null when cancelled. */
+  openMarkdown(): Promise<{ name: string; text: string } | { error: string } | null>
+  /** Ask claude to split a goal into steps. Nothing is added to the queue. */
+  generateSteps(ws: string, goal: string): Promise<{ steps: { prompt: string; newSession: boolean }[] } | { error: string }>
+  cancelGenerate(): Promise<void>
   setVariables(ws: string, values: Record<string, string>): Promise<string | null>
   setSchedule(ws: string, schedule: Schedule | null): Promise<string | null>
   setBudget(ws: string, budget: Budget | null): Promise<string | null>

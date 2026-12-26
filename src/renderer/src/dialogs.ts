@@ -1,7 +1,9 @@
 import { BUSY_STATES, type RunDetail, type RunStepRecord, type RunSummary, type WorkspaceState } from '../../shared/types'
 import { BUILTIN_TEMPLATES } from '../../shared/templates'
 import { BUILTIN_VARIABLES } from '../../shared/variables'
-import { $, fmtCost, fmtDuration, h, run } from './dom'
+import { promptsFromMarkdown } from '../../shared/markdown'
+import { $, fmtCost, fmtDuration, h, run, toast } from './dom'
+import { icons } from './icons'
 
 type GetWs = () => WorkspaceState | undefined
 
@@ -45,6 +47,117 @@ export function setupTemplates(getWs: GetWs, afterLoad: () => void): () => void 
       void run(Promise.resolve('Cannot load a template while the chain is running'))
       return
     }
+    dialog.showModal()
+  }
+}
+
+// ---------------------------------------------------- create steps (import)
+
+/** Goal or Markdown -> editable preview -> queue. Nothing is added or started before "Add". */
+export function setupImport(getWs: GetWs): () => void {
+  const dialog = $<HTMLDialogElement>('#import-dialog')
+  const form = $<HTMLFormElement>('#import-form')
+  const goal = form.elements.namedItem('goal') as HTMLTextAreaElement
+  const markdown = form.elements.namedItem('markdown') as HTMLTextAreaElement
+  const list = $<HTMLOListElement>('#import-steps')
+  const status = $('#import-status')
+  const preview = $<HTMLButtonElement>('#import-preview')
+  const add = $<HTMLButtonElement>('#import-add')
+  const back = $('#import-back')
+  let wsId = ''
+  /** Bumped to drop the answer of a call the user no longer waits for. */
+  let call = 0
+
+  const kind = () => (form.elements.namedItem('kind') as RadioNodeList).value
+  const say = (text: string, error = false) => {
+    status.textContent = text
+    status.classList.toggle('error', error)
+  }
+  const count = () => {
+    const n = list.children.length
+    add.textContent = `Add ${n} steps`
+    add.disabled = !n
+  }
+  const show = (steps: { prompt: string; newSession: boolean }[] | null) => {
+    $('#import-source').hidden = !!steps
+    preview.hidden = !!steps
+    list.hidden = add.hidden = back.hidden = !steps
+    list.replaceChildren(...(steps ?? []).map(row))
+    count()
+  }
+  const row = (s: { prompt: string; newSession: boolean }) => {
+    const ta = h('textarea', { rows: String(Math.min(8, Math.max(2, s.prompt.split('\n').length))), 'aria-label': 'Prompt' })
+    ta.value = s.prompt
+    const box = h('input', { type: 'checkbox' })
+    box.checked = s.newSession
+    const del = h('button', { class: 'icon-btn', type: 'button', title: 'Delete', 'aria-label': 'Delete', html: icons.trash })
+    const li = h('li', {}, ta, h('div', { class: 'composer-row' }, h('label', { class: 'check' }, box, ' Run in a new session'), h('span', { class: 'spacer' }), del))
+    del.addEventListener('click', () => {
+      li.remove()
+      count()
+    })
+    return li
+  }
+  const syncKind = () => {
+    for (const el of form.querySelectorAll<HTMLElement>('[data-kind]')) el.hidden = el.dataset.kind !== kind()
+    say('')
+  }
+  const busy = (on: boolean) => {
+    preview.disabled = goal.disabled = on
+    for (const r of form.querySelectorAll<HTMLInputElement>('input[name="kind"]')) r.disabled = on
+  }
+
+  form.addEventListener('change', (e) => (e.target as HTMLInputElement).name === 'kind' && syncKind())
+  $('#btn-open-md').addEventListener('click', async () => {
+    const r = await window.api.openMarkdown()
+    if (!r) return
+    if ('error' in r) return say(r.error, true)
+    markdown.value = r.text
+    say(r.name)
+  })
+  preview.addEventListener('click', async () => {
+    if (kind() === 'markdown') {
+      const prompts = promptsFromMarkdown(markdown.value)
+      if (!prompts.length) return say('No open list items or ## headings found', true)
+      say('')
+      return show(prompts.map((prompt) => ({ prompt, newSession: false })))
+    }
+    const id = ++call
+    busy(true)
+    say('claude is planning the steps… this can take a few minutes')
+    const r = await window.api.generateSteps(wsId, goal.value)
+    if (id !== call) return
+    busy(false)
+    if ('error' in r) return say(r.error, true)
+    say('')
+    show(r.steps)
+  })
+  back.addEventListener('click', () => show(null))
+  add.addEventListener('click', async () => {
+    const steps = [...list.children].map((li) => ({
+      prompt: li.querySelector('textarea')!.value,
+      newSession: li.querySelector('input')!.checked
+    }))
+    if (!(await run(window.api.queueOp(wsId, { type: 'addMany', steps })))) return
+    goal.value = markdown.value = ''
+    dialog.close()
+    toast('Steps added to the queue. Press Start when you are ready.')
+  })
+  dialog.addEventListener('close', () => {
+    if (preview.disabled) {
+      call++
+      void window.api.cancelGenerate()
+    }
+    busy(false)
+  })
+
+  return () => {
+    const ws = getWs()
+    if (!ws) return
+    wsId = ws.id
+    dialog.returnValue = ''
+    show(null)
+    syncKind()
     dialog.showModal()
   }
 }

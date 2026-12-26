@@ -453,6 +453,15 @@ export class ChainRunner extends EventEmitter {
         if (scheduledAt !== undefined) this.armedSince ??= Date.now()
         break
       }
+      case 'addMany': {
+        const added = op.steps
+          .map((s) => sanitizeStepConfig({ prompt: s.prompt, newSession: s.newSession }))
+          .filter((c) => c !== null)
+          .map((c) => ({ ...c, id: randomUUID(), status: 'pending' as const }))
+        if (!added.length) return 'Cannot add an empty prompt'
+        this.steps.push(...added)
+        break
+      }
       case 'update': {
         const s = find(op.id)
         if (!s) return 'Step not found'

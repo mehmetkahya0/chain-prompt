@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DEFAULT_SETTINGS } from '../src/shared/types'
 import { parseHeadlessArgs, runHeadless } from '../src/main/headless'
+import { generateSteps } from '../src/main/core/generate'
 import { logsDir } from '../src/main/core/runLog'
 
 let failures = 0
@@ -110,6 +111,19 @@ async function main() {
     const branch = execFileSync('git', ['branch', '--show-current'], { cwd }).toString().trim()
     const last = execFileSync('git', ['log', '-1', '--format=%s'], { cwd }).toString().trim()
     ok(code === 0 && branch.startsWith('chain-prompt/') && /^Chain Prompt: test/.test(last), `git finish: commit on a new branch (${branch})`)
+  }
+
+  {
+    const cwd = repo()
+    const steps = await generateSteps('Karanlık mod ekle "$HOME" \'x\'', cwd, fake).done
+    ok(steps.length === 2 && steps[0].prompt === 'Plan: Karanlık mod ekle "$HOME" \'x\'' && steps[1].prompt === 'Review' && steps[1].newSession, 'goal -> steps, text arrives unchanged, read-only tools')
+    const msg = (g: Promise<unknown>) => g.then(() => '', (e: Error) => e.message)
+    ok(/list of steps/.test(await msg(generateSteps('BAD', cwd, fake).done)), 'an answer without steps is an error')
+    ok(/could not plan/.test(await msg(generateSteps('x', cwd, 'no-such-claude').done)), 'missing claude is an error')
+    const slow = generateSteps('SLOW', cwd, fake)
+    const t = Date.now()
+    setTimeout(() => slow.cancel(), 500)
+    ok((await msg(slow.done)) === 'Cancelled' && Date.now() - t < 5000, 'planning can be cancelled')
   }
 
   console.log(failures ? `\n${failures} FAILED` : '\nall passed')

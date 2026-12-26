@@ -294,6 +294,7 @@ export type BulkAction = 'remove' | 'reset' | 'skip' | 'duplicate' | 'newSession
 export type QueueOp =
   | ({ type: 'add'; scheduledAt?: number } & Partial<StepConfig> & { prompt: string })
   | ({ type: 'update'; id: string; /** null clears it */ scheduledAt?: number | null } & Partial<StepConfig>)
+  | { type: 'addMany'; steps: { prompt: string; newSession?: boolean }[] }
   | { type: 'remove'; id: string }
   | { type: 'duplicate'; id: string }
   | { type: 'move'; id: string; toIndex: number }

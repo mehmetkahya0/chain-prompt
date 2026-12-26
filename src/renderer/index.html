@@ -58,6 +58,7 @@
           <span id="queue-count" class="muted">Queue is empty</span>
           <div class="queue-actions">
             <button id="btn-templates" class="btn ghost small" title="Start from a template"></button>
+            <button id="btn-import" class="btn ghost small" title="Create steps from a goal or a Markdown list"></button>
             <button id="btn-variables" class="btn ghost small" title="Chain variables"></button>
             <button id="btn-schedule" class="btn ghost small" title="Schedule the chain"></button>
             <button id="btn-budget" class="btn ghost small" title="Cost and time limits"></button>
@@ -202,6 +203,36 @@
         <p class="muted small">Loading a template replaces the queue of this tab. Variables are asked for afterwards.</p>
         <ul id="template-list" class="template-list"></ul>
         <div class="dialog-actions"><button value="cancel" class="btn ghost">Close</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="import-dialog" class="dialog wide-form">
+      <form method="dialog" id="import-form">
+        <h2>Create steps</h2>
+        <div id="import-source">
+          <div class="import-kind" role="radiogroup" aria-label="Source">
+            <label class="radio"><input type="radio" name="kind" value="goal" checked /> From a goal</label>
+            <label class="radio"><input type="radio" name="kind" value="markdown" /> From Markdown</label>
+          </div>
+          <div data-kind="goal">
+            <textarea name="goal" rows="4" maxlength="4000" aria-label="Goal" placeholder="e.g. Add a dark mode with a switch in the settings"></textarea>
+            <p class="muted small">claude looks at the working folder (read-only) and proposes steps. This uses your Claude plan like any other prompt.</p>
+          </div>
+          <div data-kind="markdown" hidden>
+            <textarea name="markdown" rows="10" aria-label="Markdown" placeholder="- First task&#10;  - detail&#10;- Second task"></textarea>
+            <p class="muted small">Each top-level list item becomes a step, with its sub-items. Checked items are left out. Without a list, each ## heading becomes a step.</p>
+            <button type="button" id="btn-open-md" class="btn small">Open a file…</button>
+          </div>
+        </div>
+        <ol id="import-steps" class="import-steps" hidden></ol>
+        <p id="import-status" class="import-status" role="status"></p>
+        <div class="dialog-actions">
+          <button type="button" id="import-back" class="btn ghost" hidden>Back</button>
+          <span class="spacer"></span>
+          <button value="cancel" class="btn ghost" formnovalidate>Cancel</button>
+          <button type="button" id="import-preview" class="btn primary">Preview steps</button>
+          <button type="button" id="import-add" class="btn primary" hidden></button>
+        </div>
       </form>
     </dialog>
 
