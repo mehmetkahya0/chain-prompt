@@ -88,6 +88,11 @@ async function main() {
     ok(code === 1 && /on error = skip/.test(lines.join('\n')) && /Step 2\/2 done/.test(lines.join('\n')), 'onError skip continues; exit 1 reports the failure')
   }
   {
+    const { code, lines } = await run({ steps: [{ prompt: 'LIMIT' }, { prompt: 'after' }] })
+    const out = lines.join('\n')
+    ok(code === 0 && /usage limit reached/.test(out) && /limit reset, claude continues/.test(out) && !/retrying/.test(out), 'usage limit: waits for claude to continue, sends nothing in between')
+  }
+  {
     const { code } = await run({ steps: [{ prompt: 'ASK' }] }, ['--detect-questions'])
     ok(code === 3, 'question in headless mode -> exit 3 (needs a human)')
   }

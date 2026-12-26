@@ -6,15 +6,20 @@ interface Price {
   input: number
   output: number
   cacheRead: number
+  /** Higher rates for requests whose prompt exceeds this many tokens. */
+  long?: { over: number; input: number; output: number; cacheRead: number }
 }
 
 // Public Claude API list prices. Matched by prefix, most specific first; date
 // suffixes (claude-x-20250101) and context suffixes ([1m]) are ignored.
 const PRICES: [string, Price][] = [
+  ['claude-fable-5-2', { input: 8, output: 40, cacheRead: 0.2 }],
+  ['claude-mythos-5-2', { input: 8, output: 40, cacheRead: 0.2 }],
   ['claude-fable-5-1', { input: 10, output: 50, cacheRead: 0.25 }],
   ['claude-mythos-5-1', { input: 10, output: 50, cacheRead: 0.25 }],
   ['claude-fable-5', { input: 10, output: 50, cacheRead: 1 }],
   ['claude-mythos-5', { input: 10, output: 50, cacheRead: 1 }],
+  ['claude-opus-5-6', { input: 4, output: 20, cacheRead: 0.2 }],
   ['claude-opus-5-5', { input: 4, output: 20, cacheRead: 0.2 }],
   ['claude-opus-5', { input: 5, output: 25, cacheRead: 0.5 }],
   ['claude-opus-4-8', { input: 5, output: 25, cacheRead: 0.5 }],
@@ -22,10 +27,15 @@ const PRICES: [string, Price][] = [
   ['claude-opus-4-6', { input: 5, output: 25, cacheRead: 0.5 }],
   ['claude-opus-4-5', { input: 5, output: 25, cacheRead: 0.5 }],
   ['claude-opus-4', { input: 15, output: 75, cacheRead: 1.5 }],
-  ['claude-sonnet-5-5', { input: 2, output: 10, cacheRead: 0.2 }],
+  ['claude-sonnet-5-6', { input: 2, output: 10, cacheRead: 0.1 }],
+  ['claude-sonnet-5-5', { input: 2, output: 10, cacheRead: 0.1 }],
   ['claude-sonnet-5', { input: 2, output: 10, cacheRead: 0.2 }],
   ['claude-sonnet-4', { input: 3, output: 15, cacheRead: 0.3 }],
   ['claude-3-7-sonnet', { input: 3, output: 15, cacheRead: 0.3 }],
+  [
+    'claude-haiku-5-5',
+    { input: 0.1, output: 0.5, cacheRead: 0.01, long: { over: 100_000, input: 0.5, output: 2.5, cacheRead: 0.05 } }
+  ],
   ['claude-haiku-4-5', { input: 1, output: 5, cacheRead: 0.1 }],
   ['claude-3-5-haiku', { input: 0.8, output: 4, cacheRead: 0.08 }]
 ]
@@ -109,7 +119,8 @@ export function usageFromTranscript(path: string, since: number, until = Date.no
       continue
     }
     if (usage.costUsd !== null) {
-      usage.costUsd += (m.input * p.input + m.output * p.output + m.cacheWrite * p.input * 1.25 + m.cacheRead * p.cacheRead) / 1e6
+      const r = p.long && m.input + m.cacheWrite + m.cacheRead > p.long.over ? p.long : p
+      usage.costUsd += (m.input * r.input + m.output * r.output + m.cacheWrite * r.input * 1.25 + m.cacheRead * r.cacheRead) / 1e6
     }
   }
   usage.models = [...models]

@@ -14,6 +14,7 @@ import { formatWhen, nextOccurrence, toTimeOfDay } from '../src/shared/schedule'
 import { renderPrompt, variableNames } from '../src/shared/variables'
 import { ChainRunner, type NoticeKind } from '../src/main/core/chainRunner'
 import type { LaunchOverrides, SessionManager } from '../src/main/core/sessionManager'
+import { parseUsageLimit, showsLimitWait } from '../src/main/core/limits'
 import { looksLikeQuestion } from '../src/main/core/questions'
 import { usageFromTranscript, priceFor } from '../src/main/core/usage'
 import { createCheckpoint, diffStatSince, rollbackTo } from '../src/main/core/git'
@@ -32,6 +33,7 @@ class FakeSession extends EventEmitter {
   pasted: string[] = []
   submits = 0
   writes: string[] = []
+  scrollback = ''
   /** When true, pressing Enter produces a UserPromptSubmit hook. */
   acceptPrompts = true
   starts: { mode: string; overrides: LaunchOverrides }[] = []
@@ -44,6 +46,7 @@ class FakeSession extends EventEmitter {
       permissionMode: o.permissionMode ?? 'default',
       alive: true,
       lastOutputAt: Date.now(),
+      getScrollback: () => this.scrollback,
       pastePrompt: (t: string) => this.pasted.push(t),
       pressEnter: () => {
         if (this.acceptPrompts) setTimeout(() => (this.submits++, this.hook('UserPromptSubmit')), 5)
@@ -169,7 +172,7 @@ async function main() {
     const { sm, chain, notices, st, running } = setup(2)
     chain.start()
     await running(1)
-    sm.hook('StopFailure', { error_type: 'rate_limit', error_message: 'Rate limited' })
+    sm.hook('StopFailure', { error: 'rate_limit', error_details: '429', last_assistant_message: 'API Error: Rate limit reached' })
     ok(chain.state === 'paused' && st() === 'error,pending', 'StopFailure -> step error, chain paused')
     ok(/rate_limit/.test(chain.steps[0].note ?? '') && chain.currentStepId === chain.steps[0].id, 'error reason shown on failed step')
     ok(notices.includes('error'), 'error notification')
@@ -315,7 +318,7 @@ async function newFeatureTests() {
     const { sm, chain, notices, st, running } = setup(2, { retryMax: 1, retryDelaySec: 0 })
     chain.start()
     await running(1)
-    sm.hook('StopFailure', { error_type: 'overloaded', error_message: 'busy' })
+    sm.hook('StopFailure', { error: 'server_error', last_assistant_message: 'busy' })
     await running(2)
     ok(sm.pasted[1] === 'prompt 1' && chain.steps[0].status === 'running' && chain.steps[0].attempts === 1, 'API error is retried automatically')
     ok(!notices.includes('error'), 'no error notification while retrying')
@@ -464,6 +467,69 @@ async function newFeatureTests() {
     ok(chain.steps[0].verify === undefined && chain.steps[0].maxLoops === 2, 'update clears a field set to empty')
     chain.dispose()
   }
+
+  // ---- usage limits
+  const LIMIT = "You've hit your session limit"
+  const at = (h: number, m = 0) => new Date(2026, 11, 23, h, m).getTime() // a Wednesday
+  {
+    // retryMax 2: a usage limit must not use the retries.
+    const { sm, chain, notices, st, running } = setup(2, { retryMax: 2, retryDelaySec: 0 })
+    chain.start()
+    await running(1)
+    sm.hook('StopFailure', { error: 'rate_limit', last_assistant_message: LIMIT })
+    await sleep(100)
+    ok(chain.state === 'waiting_limit' && st() === 'running,pending' && sm.pasted.length === 1, 'usage limit: chain waits and types nothing')
+    ok(notices.join() === 'attention', 'usage limit: one notification')
+    sm.hook('Notification', { notification_type: 'quota_auto_resume_fired', message: 'x' })
+    ok(chain.state === 'running', 'quota_auto_resume_fired -> running again')
+    sm.hook('StopFailure', { error: 'rate_limit', last_assistant_message: LIMIT })
+    chain.pause()
+    ok(chain.state === 'pausing', 'pause works during the wait')
+    chain.resume()
+    sm.hook('PostToolUse')
+    ok(chain.state === 'running', 'claude working again also ends the wait')
+    sm.hook('Stop')
+    await running(2)
+    ok(st() === 'done,running', 'the step completes after the wait')
+    sm.hook('Notification', { notification_type: 'quota_auto_resume_stale', message: 'x' })
+    ok(sm.writes.includes('\r') && chain.state === 'waiting_limit', 'quota_auto_resume_stale -> Enter is sent')
+    sm.hook('Notification', { notification_type: 'quota_auto_resume_disabled', message: 'x' })
+    ok(chain.state === 'paused' && st() === 'done,interrupted' && notices.at(-1) === 'error', 'quota_auto_resume_disabled -> paused + notification')
+    chain.resume()
+    await running(3)
+    ok(sm.pasted[2] === 'prompt 2', 'Resume sends the interrupted prompt again')
+    chain.stop()
+    chain.dispose()
+  }
+  {
+    const { sm, chain, running } = setup(1, { retryMax: 2, retryDelaySec: 0 })
+    chain.start()
+    await running(1)
+    sm.hook('StopFailure', { error: 'billing_error', last_assistant_message: "You've hit your monthly spend limit · raise it at https://claude.ai/settings/usage" })
+    ok(chain.state === 'paused' && sm.pasted.length === 1, 'spend limit: paused, no retry')
+    chain.dispose()
+  }
+  {
+    // No StopFailure at all, only claude's footer; the watchdog ticks every 5 s.
+    const { sm, chain, st, running } = setup(2, { idleTimeoutMin: 0.001 })
+    chain.start()
+    await running(1)
+    sm.scrollback = 'Usage limit reached · limit resets 3:45pm\r\n\x1b[2mContinuing automatically at 3:45pm · esc to cancel'
+    sm.current.lastOutputAt = Date.now() - 10_000
+    await sleep(5300)
+    ok(chain.state === 'waiting_limit', "claude's waiting footer is not taken for a stall")
+    sm.hook('Stop')
+    await running(2)
+    ok(st() === 'done,running', 'and the chain goes on afterwards')
+    chain.stop()
+    chain.dispose()
+  }
+  ok(parseUsageLimit(`${LIMIT} · resets 3:45pm`, at(13))?.resetsAt === at(15, 45), 'limit reset: later today')
+  ok(parseUsageLimit(`${LIMIT} · resets 1am`, at(23))?.resetsAt === new Date(2026, 11, 24, 1).getTime(), 'limit reset: after midnight')
+  ok(parseUsageLimit("You've hit your weekly limit · resets Mon 12:00am", at(13))?.resetsAt === new Date(2026, 11, 28).getTime(), 'limit reset: weekday')
+  ok(parseUsageLimit('spend limit reached · resets Jan 1', at(13))?.resetsAt === new Date(2027, 0, 1).getTime(), 'limit reset: date in the next year')
+  ok(parseUsageLimit(LIMIT, at(13))?.resetsAt === null && parseUsageLimit('API Error: Rate limit reached') === null, 'limit without a time / short API rate limit')
+  ok(!showsLimitWait('Usage limit reached · wrapping up'), 'no wait footer, no wait')
 
   // ---- pure helpers
   ok(looksLikeQuestion('Done.\n\nShould I also update the docs?'), 'question: trailing ?')

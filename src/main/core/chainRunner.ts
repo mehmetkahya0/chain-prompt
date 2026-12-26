@@ -19,6 +19,7 @@ import { RunLog, formatDuration } from './runLog'
 import { looksLikeQuestion } from './questions'
 import { runCommand, type RunningCommand } from './shell'
 import { addUsage, usageFromTranscript } from './usage'
+import { parseUsageLimit, showsLimitWait, type UsageLimit } from './limits'
 import { createCheckpoint, deleteCheckpointRef, diffStatSince, finishChain, isGitRepo, rollbackTo } from './git'
 
 export type NoticeKind = 'done' | 'attention' | 'error'
@@ -37,6 +38,13 @@ const RUNNABLE = new Set<Step['status']>(['pending', 'interrupted', 'error'])
 const ACTIVE = new Set<Step['status']>(['running', 'waiting'])
 const MAX_OUTPUT = 20_000
 
+/** Claude Code waits by itself only for a reset that is less than a day away. */
+const MAX_LIMIT_WAIT = 24 * 3600_000
+/** How long after the reset claude may take to continue before we ask for help. */
+const LIMIT_GRACE = 10 * 60_000
+/** Reset time unknown: the longest a session (5 hour) window can last. */
+const LIMIT_UNKNOWN = 5 * 3600_000
+
 /** Internal phase; the exported ChainState is derived from it (see `state`). */
 type Phase = 'idle' | 'scheduled' | 'starting' | 'active' | 'verifying' | 'between' | 'paused' | 'completed'
 
@@ -53,9 +61,10 @@ export interface ChainRunnerOptions {
  * The chain state machine. Progress is driven only by Claude Code hooks:
  *   UserPromptSubmit -> our prompt was accepted
  *   Stop             -> turn done: question check, verify command, next step
- *   StopFailure      -> API error, retry or fail the step
+ *   StopFailure      -> usage limit: wait for claude; other API error: retry or fail the step
  *   Notification     -> claude waits for the user (permission etc.)
  *   PostToolUse      -> claude is working again after a permission prompt
+ *   quota_auto_resume_* notifications -> claude's own wait for a usage limit ended
  *   SessionEnd / pty exit -> step failed
  * A watchdog pauses the chain if a running step prints nothing for too long.
  *
@@ -78,6 +87,10 @@ export class ChainRunner extends EventEmitter {
   private stallWarned = false
   /** The current step's last turn ended with a question to the user. */
   private questionPending = false
+  /** claude is waiting for a usage limit to reset; the step stays active. */
+  private limitWait = false
+  /** When to stop believing that claude will continue by itself. */
+  private limitDeadline = 0
   /** Start of the current turn, for token usage. */
   private turnStartedAt = 0
   /** Transcript message ids already attributed to a step. */
@@ -128,7 +141,8 @@ export class ChainRunner extends EventEmitter {
       case 'verifying':
       case 'between': {
         if (this.activeStep()?.status === 'waiting') return 'waiting_user'
-        return this.pauseRequested ? 'pausing' : 'running'
+        if (this.pauseRequested) return 'pausing'
+        return this.limitWait ? 'waiting_limit' : 'running'
       }
       default:
         return this.phase
@@ -361,6 +375,7 @@ export class ChainRunner extends EventEmitter {
     this.killCommand()
     this.pauseRequested = false
     this.questionPending = false
+    this.limitWait = false
     const step = this.activeStep()
     if (step) {
       this.sm.write('\x1b') // Esc interrupts claude's current turn
@@ -637,6 +652,7 @@ export class ChainRunner extends EventEmitter {
     this.currentStepId = step.id
     this.stallWarned = false
     this.questionPending = false
+    this.limitWait = false
     if (fresh) {
       for (const k of ['attempts', 'loops', 'usage', 'diffStat', 'verifyOutput', 'output'] as const) delete step[k]
     }
@@ -786,6 +802,7 @@ export class ChainRunner extends EventEmitter {
     else if (['Stop', 'StopFailure', 'SessionStart', 'SessionEnd'].includes(ev.event)) this.turnOpen = false
     const step = this.activeStep()
     if (!step || this.phase === 'verifying') return
+    if (this.limitWait && ['UserPromptSubmit', 'PostToolUse', 'Stop'].includes(ev.event)) this.endLimitWait(step)
 
     switch (ev.event) {
       case 'UserPromptSubmit':
@@ -814,6 +831,10 @@ export class ChainRunner extends EventEmitter {
         const type = String(p.notification_type ?? '')
         const msg = String(p.message ?? 'claude is waiting for you')
         this.line(`${this.label(step)}: notification [${type}] ${msg}`)
+        if (type.startsWith('quota_auto_resume_')) {
+          if (this.submitted) this.onLimitNotice(step, type)
+          break
+        }
         if (!ATTENTION_TYPES.has(type) || !this.submitted || this.questionPending) break
         step.status = 'waiting'
         this.message = `${this.label(step)}: waiting for you — ${msg}`
@@ -826,12 +847,89 @@ export class ChainRunner extends EventEmitter {
         if (this.submitted) this.onTurnEnd(step, String(p.last_assistant_message ?? ''), String(p.transcript_path ?? ''))
         break
       case 'StopFailure':
-        this.failStep(step, `API error (${String(p.error_type ?? 'unknown')}): ${String(p.error_message ?? '')}`.trim(), true)
+        this.onTurnFailure(step, p)
         break
       case 'SessionEnd':
         this.failStep(step, 'The claude session ended')
         break
     }
+  }
+
+  private onTurnFailure(step: Step, p: Record<string, unknown>): void {
+    const type = String(p.error ?? p.error_type ?? 'unknown')
+    const details = String(p.error_details ?? p.error_message ?? '')
+    const shown = String(p.last_assistant_message ?? '')
+    const limit = parseUsageLimit(`${shown}\n${details}`)
+    if (limit) return this.enterLimitWait(step, limit, shown || details)
+    this.failStep(step, `API error (${type}): ${shown || details}`.trim(), true)
+  }
+
+  /**
+   * A claude.ai usage limit stopped the turn. Claude Code (2.1.234+) waits for
+   * the reset in the open session and then continues the task, so nothing may
+   * be typed until it does.
+   */
+  private enterLimitWait(step: Step, limit: UsageLimit, text: string): void {
+    const now = Date.now()
+    if (limit.needsUser || (limit.resetsAt !== null && limit.resetsAt - now > MAX_LIMIT_WAIT)) {
+      return this.haltStep(step, `Usage limit reached: ${text}`)
+    }
+    const again = this.limitWait
+    this.limitWait = true
+    this.limitDeadline = (limit.resetsAt ?? now + LIMIT_UNKNOWN) + LIMIT_GRACE
+    step.status = 'running'
+    // A stall-pause is over: claude is not stuck, it is waiting.
+    if (this.phase === 'paused') this.phase = 'active'
+    this.message =
+      limit.resetsAt !== null
+        ? `${this.label(step)}: usage limit reached — claude continues by itself after ${formatWhen(limit.resetsAt)}`
+        : `${this.label(step)}: usage limit reached — claude continues by itself after the reset`
+    this.line(this.message)
+    if (!again) this.notify('attention', 'Chain Prompt: usage limit reached', this.message)
+    this.changed()
+  }
+
+  private endLimitWait(step: Step): void {
+    this.limitWait = false
+    this.stallWarned = false
+    step.status = 'running'
+    this.message = `${this.label(step)} running`
+    this.line(`${this.label(step)}: usage limit reset, claude continues`)
+    this.changed()
+  }
+
+  /** claude's own wait ended (these come even if no StopFailure announced the limit). */
+  private onLimitNotice(step: Step, type: string): void {
+    if (type === 'quota_auto_resume_fired') {
+      if (this.phase === 'paused') this.phase = 'active' // undo a stall-pause during the wait
+      this.endLimitWait(step)
+    } else if (type === 'quota_auto_resume_stale') {
+      // The machine slept through the reset; claude asks for Enter to go on.
+      this.line(`${this.label(step)}: limit reset while the computer slept, sending Enter`)
+      if (this.phase === 'paused') this.phase = 'active'
+      this.limitWait = true
+      this.limitDeadline = Date.now() + 2 * 60_000
+      this.sm.write('\r')
+      this.changed()
+    } else if (type === 'quota_auto_resume_disabled') {
+      this.haltStep(step, 'Usage limit reached, and claude stopped waiting for the reset')
+    }
+  }
+
+  /** Stop at `step` without retrying or skipping it; Resume sends its prompt again. */
+  private haltStep(step: Step, reason: string): void {
+    this.gen++
+    this.clearTimer()
+    this.limitWait = false
+    this.questionPending = false
+    this.pauseRequested = false
+    step.status = 'interrupted'
+    step.endedAt = Date.now()
+    step.note = reason
+    this.currentStepId = step.id
+    this.log?.writeSummary(this.steps)
+    this.notify('error', `Chain Prompt: ${this.label(step)} stopped`, reason)
+    this.enterPaused(`${this.label(step)} stopped, chain paused: ${reason}`)
   }
 
   private onTurnEnd(step: Step, lastMessage: string, transcript: string): void {
@@ -949,6 +1047,7 @@ export class ChainRunner extends EventEmitter {
     this.clearTimer()
     this.killCommand()
     this.questionPending = false
+    this.limitWait = false
     const settings = this.getSettings()
     step.status = 'error'
     step.endedAt = Date.now()
@@ -1023,12 +1122,19 @@ export class ChainRunner extends EventEmitter {
 
   private checkIdle(): void {
     const step = this.activeStep()
+    if (step && this.limitWait) {
+      if (Date.now() > this.limitDeadline) this.haltStep(step, 'The usage limit should have reset, but claude did not continue')
+      return
+    }
     const mins = step?.idleTimeoutMin ?? this.getSettings().idleTimeoutMin
     if (!step || step.status !== 'running' || mins <= 0 || this.stallWarned || this.phase !== 'active') return
     const session = this.sm.current
     if (!session) return
     const idleMs = Date.now() - Math.max(session.lastOutputAt, this.turnStartedAt, step.startedAt ?? 0)
     if (idleMs < mins * 60_000) return
+    // Not stuck if claude's footer says it is waiting for a usage limit.
+    const tail = session.getScrollback().slice(-4000)
+    if (showsLimitWait(tail)) return this.enterLimitWait(step, parseUsageLimit(tail) ?? { resetsAt: null, needsUser: false }, '')
     this.stallWarned = true
     this.phase = 'paused' // step keeps running; a later Stop still marks it done
     this.message = `${this.label(step)}: no output for ${mins} min, it may be stuck — chain paused. Check the terminal.`

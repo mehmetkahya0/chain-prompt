@@ -9,6 +9,7 @@
  *   WRITE <file> <text>   write <text> to <file> in the working folder
  *   ASK                   end the turn with a question
  *   FAIL                  end the turn with an API error (StopFailure)
+ *   LIMIT                 hit a usage limit, wait, then continue by itself
  */
 const { execSync } = require('node:child_process')
 const { appendFileSync, readFileSync, writeFileSync } = require('node:fs')
@@ -43,7 +44,15 @@ function reply(prompt) {
   process.stdout.write(`\r\n> ${prompt.split('\n')[0]}\r\n`)
   setTimeout(() => {
     if (prompt.trim() === 'FAIL') {
-      hook('StopFailure', { error_type: 'overloaded_error', error_message: 'Overloaded' })
+      hook('StopFailure', { error: 'server_error', last_assistant_message: 'API Error: Overloaded' })
+      return
+    }
+    if (prompt.trim() === 'LIMIT') {
+      hook('StopFailure', { error: 'rate_limit', last_assistant_message: "You've hit your session limit" })
+      setTimeout(() => {
+        hook('Notification', { notification_type: 'quota_auto_resume_fired', message: 'Usage limit reset' })
+        hook('Stop', { last_assistant_message: 'Finished after the reset', stop_hook_active: false })
+      }, 800)
       return
     }
     let text = `ECHO ${prompt.split('\n')[0]}`

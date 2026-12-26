@@ -15,6 +15,7 @@ const STATE_LABEL: Record<ChainState, string> = {
   scheduled: 'Scheduled',
   running: 'Running',
   waiting_user: 'Needs you',
+  waiting_limit: 'Usage limit',
   pausing: 'Pausing',
   paused: 'Paused',
   completed: 'Completed'
@@ -387,7 +388,7 @@ function render(s: AppState): void {
   const runnable = c.steps.some((x) => ['pending', 'interrupted', 'error'].includes(x.status))
   const set = (id: string, enabled: boolean) => (($(id) as HTMLButtonElement).disabled = !enabled)
   set('#btn-start', !busy && c.state !== 'paused' && runnable)
-  set('#btn-pause', ['scheduled', 'starting', 'running', 'waiting_user'].includes(c.state))
+  set('#btn-pause', ['scheduled', 'starting', 'running', 'waiting_user', 'waiting_limit'].includes(c.state))
   set('#btn-resume', c.state === 'paused' || c.state === 'pausing' || c.state === 'waiting_user')
   set('#btn-stop', busy || c.state === 'paused')
   set('#btn-skip', runnable)

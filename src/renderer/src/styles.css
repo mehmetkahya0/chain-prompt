@@ -116,6 +116,7 @@ pre {
   border-color: color-mix(in srgb, var(--st-running) 50%, transparent);
 }
 .pill[data-state='waiting_user'],
+.pill[data-state='waiting_limit'],
 .pill[data-state='pausing'],
 .pill[data-state='paused'] {
   color: var(--st-waiting);
@@ -749,6 +750,7 @@ legend {
   opacity: 1;
 }
 .tab[data-state='waiting_user'] .tab-dot,
+.tab[data-state='waiting_limit'] .tab-dot,
 .tab[data-state='paused'] .tab-dot {
   background: var(--st-waiting);
   opacity: 1;

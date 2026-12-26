@@ -127,12 +127,13 @@ export type ChainState =
   | 'scheduled' // waiting for the next step's scheduled time
   | 'running'
   | 'waiting_user' // permission prompt / notification / question
+  | 'waiting_limit' // claude waits for a usage limit to reset
   | 'pausing' // will pause when the current step ends
   | 'paused'
   | 'completed'
 
 /** States in which a chain is under way (the queue, folder and session are locked). */
-export const BUSY_STATES: ChainState[] = ['scheduled', 'starting', 'running', 'waiting_user', 'pausing']
+export const BUSY_STATES: ChainState[] = ['scheduled', 'starting', 'running', 'waiting_user', 'waiting_limit', 'pausing']
 
 export type PermissionMode = 'default' | 'acceptEdits' | 'bypassPermissions'
 
