@@ -46,13 +46,17 @@ It detects completion through Claude Code hooks, not by parsing terminal output.
 - [Usage](#usage)
 - [Chain files (templates)](#chain-files-templates)
 - [Step options](#step-options)
+- [Create steps](#create-steps)
 - [Variables and templates](#variables-and-templates)
 - [Git checkpoints](#git-checkpoints)
+- [Usage limits and budget](#usage-limits-and-budget)
 - [Cost and run history](#cost-and-run-history)
 - [Tabs, search, bulk actions and shortcuts](#tabs-search-bulk-actions-and-shortcuts)
 - [Scheduling](#scheduling)
 - [Headless CLI](#headless-cli)
 - [Settings](#settings)
+- [Language](#language)
+- [Updates](#updates)
 - [Notifications, sleep and logs](#notifications-sleep-and-logs)
 - [How step completion is detected](#how-step-completion-is-detected)
 - [Architecture](#architecture)
@@ -105,6 +109,11 @@ session at any time, exactly as in your own terminal.
 | ⏰ | **Scheduling** | Start a chain at a set time, once or every day. |
 | 🖥️ | **Headless CLI** | `chain-prompt run my.chain.json --cwd .` for CI and servers. |
 | 📣 | **More channels** | Slack, Discord and Telegram besides desktop and ntfy (with access tokens). |
+| ⏳ | **Knows usage limits** | While claude waits for a usage limit to reset, the chain waits with it instead of failing or retrying. |
+| 🪙 | **Budget** | Optional cost and time limit per chain. At the limit the chain pauses and notifies you. |
+| ✨ | **Create steps** | Turn a goal or a Markdown list into steps, with an editable preview. |
+| 🌍 | **English and Turkish** | Follows the system language, or pick one in Settings. |
+| ⬆️ | **Updates** | The installed Windows app downloads new versions and installs them on a click; other builds link to the download. |
 | ⌨️ | **Keyboard, search, bulk** | Shortcuts for every control, a step filter, and bulk skip / reset / delete. |
 
 ## Promo video
@@ -350,6 +359,7 @@ Use **Save** and **Load** (in the queue toolbar) to keep reusable chains as JSON
 | `version` | `1` or `2` | no | File format version. Version 1 files (only `prompt` and `newSession`) still load. |
 | `name` | string | no | Display name, also used in logs and as the tab label. The file name is used when saving. |
 | `variables[]` | `{name, description?, default?}` | no | Variables the prompts use as `{{name}}`. You are asked for missing values after loading. |
+| `budget` | `{maxCostUsd?, maxMinutes?, hardStop?}` | no | Limits for one run. See [Usage limits and budget](#usage-limits-and-budget). |
 | `steps[].prompt` | string | **yes** | The prompt text. Multi-line text and `{{variables}}` are fine. |
 | `steps[].newSession` | boolean | no | Reset the context before this step. |
 | `steps[].time` | string | no | Send at this local time, e.g. `"15:00"`. See [Scheduled prompts](#scheduled-prompts). |
@@ -388,15 +398,28 @@ for each option that is set.
 Commands run in your login shell (`$SHELL -l -c` on macOS/Linux, PowerShell on Windows) with a timeout from
 **Settings → Timeout for condition / verify commands**. **Stop** kills a running command.
 
-**API errors** (the `StopFailure` hook: rate limits, overload, …) are retried automatically for every step:
+**API errors** (the `StopFailure` hook: overload, short rate limits, …) are retried automatically for every step:
 **Settings → Retries after an API error** (default 2) after **Wait before a retry** (default 30 s). Only when the
-retries are used up does the step fail.
+retries are used up does the step fail. A used-up plan limit is handled differently, see
+[Usage limits and budget](#usage-limits-and-budget).
 
 **Questions.** When claude ends a turn with a question (*"Should I…?"*, *"Let me know if…"*, an option list),
 the step switches to *Needs you* and you are notified, instead of the next prompt being sent. Answer in the
 terminal and the chain carries on after that turn, or press **Resume** to continue without answering. The check
 is a heuristic on claude's last paragraph; turn it off in **Settings → Wait for me when claude ends a turn with a
 question**.
+
+## Create steps
+
+The ✨ button in the queue toolbar turns text into steps:
+
+- **From a goal.** Describe what you want. A separate, read-only `claude -p` call looks at the working folder and
+  proposes steps. It uses your Claude plan like any other prompt and can take a few minutes.
+- **From Markdown.** Paste a list or open a `.md` file (it is only read). Each top-level list item becomes a step,
+  together with its sub-items; items ticked `[x]` are left out. Without a list, each `##` heading becomes a step.
+
+Both end in a preview where you can edit and delete steps. Nothing is added before **Add**, and nothing starts by
+itself.
 
 ## Variables and templates
 
@@ -440,6 +463,22 @@ branch, index, stash and working tree are not touched.**
 
 Large untracked files that are not ignored are stored in the snapshots too, so keep build output in
 `.gitignore`. Remove old snapshots with `git for-each-ref --format='%(refname)' refs/chain-prompt/ | xargs -n1 git update-ref -d`.
+
+## Usage limits and budget
+
+**Usage limits.** When your plan's limit is reached, Claude Code (2.1.234 or newer) waits for the reset and carries on by
+itself. The chain shows *Usage limit*, notifies you once, and goes on when claude does. The stall warning and the
+automatic retries stay out of the way meanwhile. The chain pauses at the step instead when claude stops waiting, when
+the reset is more than 24 hours away, or when only you can lift the limit (a spend limit).
+
+**Budget.** The $ button sets limits for one run of the chain in this tab:
+
+- **Estimated cost (USD)**, checked while a step runs as well as after it. It is the same estimate as on the cards.
+- **Working time (min)**. Pauses and waiting for a usage limit do not count.
+
+At a limit the running step finishes, then the chain pauses and notifies you. With **Interrupt the running step at
+once** it doesn't wait for the step. **Resume** continues with the same budget again. If the price of a model is
+unknown, the cost limit can't be checked and you are told so. The budget is saved with the tab and in chain files.
 
 ## Cost and run history
 
@@ -520,6 +559,8 @@ npm run cli -- run examples/tested-feature.chain.json --cwd ../my-project --var 
 | `--permission-mode <m>` | `default`, `acceptEdits` or `bypassPermissions` |
 | `--model <name>` | Model for steps that don't set their own |
 | `--claude <cmd>` | claude command |
+| `--max-cost <usd>` | Stop when the run's estimated cost reaches this |
+| `--max-minutes <n>` | Stop after this much working time |
 | `--delay <s>` | Pause between steps |
 | `--wait-user <min>` | How long to wait when claude needs a human (default `0`: fail at once) |
 | `--detect-questions` | Treat a turn ending in a question as "needs a human" (off by default headless) |
@@ -529,7 +570,7 @@ npm run cli -- run examples/tested-feature.chain.json --cwd ../my-project --var 
 | `--settings <state.json>` | (`npm run cli` only) use the app's saved settings, e.g. for notification channels |
 
 Exit codes: `0` all steps done · `1` a step failed · `2` bad usage (missing file or variable) · `3` claude needed
-a human (permission prompt, question, folder trust or login) · `130` interrupted with <kbd>Ctrl</kbd>+<kbd>C</kbd>.
+a human (permission prompt, question, folder trust or login) · `4` budget used up · `130` interrupted with <kbd>Ctrl</kbd>+<kbd>C</kbd>.
 
 Nobody can answer prompts in a headless run, so use `--permission-mode acceptEdits` (or `bypassPermissions` in
 a disposable environment) and a folder claude already trusts. The run log and history are written as usual. The
@@ -542,6 +583,8 @@ Open with the ⚙ button in the top-right corner. Changes apply the next time cl
 
 | Setting | Default | Description |
 |---|---|---|
+| **Language** | same as the system | English or Turkish. See [Language](#language). |
+| **Look for updates** | on | See [Updates](#updates). |
 | **Permission mode** | Default | `Default` passes no flag (claude's own configuration applies). `acceptEdits` auto-approves file edits. `bypassPermissions` never asks. Passed as `claude --permission-mode <mode>`. |
 | **Delay between steps** | 2 s | Pause between the `Stop` hook and typing the next prompt. |
 | **Stall warning** | 10 min | If a running step prints nothing for this long, the chain pauses and notifies you. `0` disables it. |
@@ -569,6 +612,24 @@ which ones failed.
 > **`bypassPermissions` is risky when running unattended.** Claude will run every command without asking.
 > Use it on a separate git branch, ideally in a disposable environment.
 
+## Language
+
+The window, dialogs and notifications are in English or Turkish. The app follows the system language; change it in
+**Settings → Language**. Log files, the headless CLI and the prompts in the templates stay in English.
+
+Texts live in [`src/shared/tr.ts`](src/shared/tr.ts), keyed by the English ones. `npm run test:i18n` fails when a text
+has no translation.
+
+## Updates
+
+The app looks for a new release on GitHub when it starts and every six hours. Turn this off in **Settings → Look for
+updates**.
+
+| Build | What happens |
+|---|---|
+| Windows, installed | The new version is downloaded in the background. **Restart to update** appears in the header; it is installed only when you click it, and never while a chain is unfinished. |
+| Windows portable, macOS, Linux | **Version … is available** appears in the header and opens the download page. |
+
 ## Notifications, sleep and logs
 
 **You are notified when**
@@ -583,6 +644,8 @@ Every event goes to the desktop and to each configured remote channel (ntfy, Sla
 | A step seems stuck (stall warning) | ✅ | high |
 | claude is waiting for a folder-trust or login confirmation at start-up | ✅ | high |
 | A scheduled run was missed (app closed / machine asleep) | ✅ | high |
+| A usage limit was reached | ✅ | high |
+| The budget is used up, or the cost limit can't be checked | ✅ | high |
 
 **Sleep prevention:** while a chain in any tab is running, waiting, or paused, or a schedule or a scheduled step is
 coming up, Electron's `powerSaveBlocker('prevent-app-suspension')` keeps the machine awake. It is released when that
@@ -665,8 +728,8 @@ sequenceDiagram
 | `SessionStart` | claude is ready for input (`source: startup`, or `clear` after `/clear`). The first prompt is only sent after this. |
 | `UserPromptSubmit` | Confirms the prompt was accepted. If it does not arrive within 8 s, Enter is sent once more. If it still does not arrive, the step fails with a clear message. |
 | **`Stop`** | **The turn is done.** Its `last_assistant_message` is checked for a question, its `transcript_path` is read for token usage, then the verify command runs (if any) and the next prompt is typed. |
-| `StopFailure` | The turn ended on an API error (rate limit, auth, billing, …). The step is retried, or fails per its *On error* option. |
-| `Notification` | `permission_prompt`, `idle_prompt`, `elicitation_dialog`, `agent_needs_input` switch the chain to *Needs you* and notify you. |
+| `StopFailure` | The turn ended on an API error (overload, auth, billing, …). The step is retried, or fails per its *On error* option. On a usage limit the chain waits with claude. |
+| `Notification` | `permission_prompt`, `idle_prompt`, `elicitation_dialog`, `agent_needs_input` switch the chain to *Needs you* and notify you. `quota_auto_resume_*` tell when claude's wait for a usage limit ends. |
 | `PostToolUse` | claude is working again after you answered a permission prompt. |
 | `SessionEnd` | claude exited. If a step was in flight, it fails and the chain pauses. |
 
@@ -763,13 +826,15 @@ flowchart LR
 
 ```
 src/
-├─ shared/             types, time helpers, IPC channel names, preload API contract, variables, templates
+├─ shared/             types, time helpers, IPC channel names, preload API contract, variables, templates,
+│                      Markdown import, translations (i18n.ts, tr.ts)
 ├─ main/
 │  ├─ index.ts         window, IPC handlers, tabs, scheduler, powerSaveBlocker, `run` mode
 │  ├─ workspace.ts     one tab: folder + SessionManager + ChainRunner + variables + schedule
 │  ├─ store.ts         <userData>/state.json (debounced, atomic writes, migrates the old format)
 │  ├─ headless.ts      the headless runner behind `run` (no Electron imports)
 │  ├─ notifier.ts      ntfy, Slack, Discord, Telegram (no Electron imports)
+│  ├─ updater.ts       looks for new releases, installs them on Windows
 │  ├─ desktopNotifier.ts  desktop notification + the remote channels
 │  └─ core/            Electron-free core, testable with plain Node
 │     ├─ hookServer.ts       token-protected loopback HTTP server (shared by all tabs)
@@ -780,6 +845,8 @@ src/
 │     ├─ shell.ts            `when` / `verify` commands
 │     ├─ questions.ts        "did claude end with a question?" heuristic
 │     ├─ usage.ts            token usage + cost from the transcript
+│     ├─ limits.ts           recognises usage limits and claude's wait
+│     ├─ generate.ts         goal → steps with a read-only `claude -p`
 │     ├─ git.ts              checkpoints, diff stat, roll back, finish actions
 │     └─ runLog.ts           .chain-prompt/logs writer and reader (history)
 ├─ cli/index.ts        `npm run cli` entry
@@ -804,6 +871,10 @@ stateDiagram-v2
     Scheduled --> Ready: Stop button
     Starting --> Running: SessionStart + prompt accepted
     Running --> NeedsYou: Notification (permission / input) or a question
+    Running --> UsageLimit: usage limit reached
+    UsageLimit --> Running: claude continues
+    UsageLimit --> Paused: claude stops waiting
+    Running --> Paused: budget used up
     NeedsYou --> Running: PostToolUse / your reply / Resume
     Running --> Verifying: Stop + verify command
     Verifying --> Running: failed → fix prompt
@@ -837,7 +908,7 @@ When claude exits, the terminal drops into the shell, so the terminal stays usab
 ## Testing
 
 ```bash
-npm test                                   # typecheck + unit tests (no claude needed)
+npm test                                   # typecheck, translations and unit tests (no claude needed)
 npm run test:headless                      # whole engine via the CLI, with a fake claude (macOS / Linux)
 npm run test:e2e:ui                        # the built app's UI features, no claude needed
 npm run test:e2e:parallel                  # two tabs running at once with a fake claude, roll back, history
@@ -847,9 +918,10 @@ npm run test:e2e -- <trusted-folder>       # drives the real Electron app with P
 
 | Suite | Needs claude | What it proves |
 |---|---|---|
-| `test:unit` | no | unit checks: chaining on `Stop`, ignoring stale `Stop`, permission → *Needs you* → back to running, pause/resume, stop (Esc), skip, `StopFailure` retries, *On error* skip, question detection, variables and `{{prev.output}}`, `when`, verify + fix loops, per-step model restarts, bulk actions, scheduled steps, transcript usage and cost, git checkpoint / diff / roll back on a real repo, CLI arguments, old state migration. |
+| `test:unit` | no | unit checks: chaining on `Stop`, ignoring stale `Stop`, permission → *Needs you* → back to running, pause/resume, stop (Esc), skip, `StopFailure` retries, *On error* skip, question detection, variables and `{{prev.output}}`, `when`, verify + fix loops, per-step model restarts, bulk actions, scheduled steps, transcript usage and cost, git checkpoint / diff / roll back on a real repo, CLI arguments, old state migration, usage limits, budget, Markdown import, version compare. |
+| `test:i18n` | no | Every text of the window, the messages and the templates has a Turkish translation. |
 | `test:headless` | no (fake) | The whole stack — real pty, hook server, curl hooks, git — through the headless CLI, with [`scripts/fake-claude.cjs`](scripts/fake-claude.cjs) speaking the hook protocol: verify + fix, model restart, conditions, `/clear`, checkpoints, usage, retries, exit codes, git finish on a new branch. |
-| `test:e2e:ui` | no | Old-state migration, variables, step options and tags, reply / cost / diff display, filter, bulk skip, templates, schedule, tabs, settings, shortcuts, persistence after a restart. On Linux CI run it under `xvfb-run -a`. |
+| `test:e2e:ui` | no | Old-state migration, variables, step options and tags, reply / cost / diff display, filter, bulk skip, templates, schedule, tabs, settings, shortcuts, budget, Markdown import, switching to Turkish, update notice, persistence after a restart. On Linux CI run it under `xvfb-run -a`. |
 | `test:e2e:parallel` | no (fake) | Two tabs run their chains at the same time in different repos; the terminal follows the active tab; roll back restores the files; history detail and comparison. |
 | `test:chain` | yes | Every `Stop` hook triggers the next prompt, a multi-line prompt arrives intact, steps run strictly in order, logs are written, and `/clear` really resets the context (step 3 answers `UNKNOWN`). |
 | `test:e2e` | yes | Adds 3 prompts through the UI, runs them, checks all cards are *Done* and the terminal shows the reply, captures the README screenshots, then quits mid-step, relaunches, and checks the step is *Interrupted*. |
@@ -883,6 +955,7 @@ npm run test:e2e -- <trusted-folder>       # drives the real Electron app with P
   only held by the running process (e.g. a background shell) is not.
 - Scheduled runs need the app to be running, and keep the machine awake while a schedule is set.
 - Roll back restores the folder to the checkpoint, including changes you made by hand in the meantime.
+- The first version with automatic updates has to be installed by hand once.
 - ntfy topics on the public server are readable by anyone who knows the name; use **Random** or a token.
 
 ## Scripts reference
@@ -897,7 +970,8 @@ npm run test:e2e -- <trusted-folder>       # drives the real Electron app with P
 | `npm run build:mac` | macOS `.dmg` + `.zip` for Apple Silicon and Intel, ad-hoc signed. Run it on a Mac. |
 | `npm run build:linux` | Linux AppImage. |
 | `npm run typecheck` | `tsc --noEmit` for the main/preload and renderer projects. |
-| `npm test` | Typecheck + unit tests. |
+| `npm test` | Typecheck, translation check and unit tests. |
+| `npm run test:i18n` | Checks that every text has a Turkish translation. |
 | `npm run test:unit` | State-machine tests with a fake claude session. |
 | `npm run test:chain` | Real-claude 3-step chain test (Electron-free). |
 | `npm run test:headless` | Engine integration test through the CLI with a fake claude. |
@@ -918,6 +992,9 @@ Windows and macOS runners and attaches them to a GitHub Release. Nothing has to 
 git tag v0.2.0
 git push origin v0.2.0
 ```
+
+The tag has to match the version in `package.json`, otherwise the workflow stops: installed apps compare their own
+version with the release. They also need `latest.yml`, which the workflow uploads, so keep it in the release.
 
 The workflow runs the tests, packages both platforms, creates the release for the tag with generated notes, and
 uploads `Chain-Prompt-Setup-x64.exe`, `Chain-Prompt-Portable-x64.exe`, `Chain-Prompt-mac-arm64.dmg/.zip` and

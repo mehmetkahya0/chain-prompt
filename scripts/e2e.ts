@@ -28,7 +28,7 @@ mkdirSync(shotDir, { recursive: true })
 // Seed the profile with the working folder (the native folder picker can't be scripted).
 writeFileSync(
   join(userData, 'state.json'),
-  JSON.stringify({ cwd: folder, recentFolders: [folder], mode: 'new', steps: [], settings: { stepDelayMs: 1000, desktopNotifications: false } })
+  JSON.stringify({ cwd: folder, recentFolders: [folder], mode: 'new', steps: [], settings: { stepDelayMs: 1000, desktopNotifications: false, language: 'en' } })
 )
 
 const t0 = Date.now()

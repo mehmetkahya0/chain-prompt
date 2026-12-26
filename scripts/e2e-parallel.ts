@@ -32,7 +32,7 @@ writeFileSync(join(userData, 'state.json'), JSON.stringify({
     { id: 'wa', name: 'Tab A', cwd: a, mode: 'new', steps: steps('a'), variables: [], schedule: null },
     { id: 'wb', name: 'Tab B', cwd: b, mode: 'new', steps: steps('b'), variables: [], schedule: null }
   ],
-  settings: { desktopNotifications: false, stepDelayMs: 300, claudeCommand: resolve('scripts/fake-claude.cjs') }
+  settings: { desktopNotifications: false, language: 'en', stepDelayMs: 300, claudeCommand: resolve('scripts/fake-claude.cjs') }
 }))
 const results: [string, boolean][] = []
 const check = (n: string, ok: boolean) => { results.push([n, ok]); console.log(`${ok ? 'PASS' : 'FAIL'} ${n}`) }

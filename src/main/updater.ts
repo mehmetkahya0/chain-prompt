@@ -71,6 +71,8 @@ export class Updater {
     if (blocked) return 'A chain is unfinished. Update when it is done or stopped.'
     await shutdown()
     autoUpdater.quitAndInstall(true, true)
+    // Everything is shut down: if the installer could not start, still leave.
+    setTimeout(() => app.quit(), 15_000)
     return null
   }
 
