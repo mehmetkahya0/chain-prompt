@@ -5,6 +5,7 @@
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
+    "electron-updater": "^6.8.11",
     "node-pty": "^1.1.0"
   },
   "devDependencies": {
@@ -34,15 +35,20 @@
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "build:app": "electron-vite build",
-    "build": "npm run typecheck && electron-vite build && electron-builder",
-    "build:dir": "electron-vite build && electron-builder --dir",
-    "build:win": "npm run typecheck && electron-vite build && electron-builder --win",
-    "build:mac": "npm run typecheck && electron-vite build && electron-builder --mac -c.mac.identity=-",
-    "build:linux": "npm run typecheck && electron-vite build && electron-builder --linux",
+    "build": "npm run typecheck && electron-vite build && electron-builder --publish never",
+    "build:dir": "electron-vite build && electron-builder --dir --publish never",
+    "build:win": "npm run typecheck && electron-vite build && electron-builder --win --publish never",
+    "build:mac": "npm run typecheck && electron-vite build && electron-builder --mac -c.mac.identity=- --publish never",
+    "build:linux": "npm run typecheck && electron-vite build && electron-builder --linux --publish never",
     "test:chain": "tsx scripts/chain-smoke.ts",
     "test:e2e": "electron-vite build && tsx scripts/e2e.ts",
+    "test:e2e:ui": "electron-vite build && tsx scripts/e2e-ui.ts",
+    "test:e2e:parallel": "electron-vite build && tsx scripts/e2e-parallel.ts",
     "test:unit": "tsx scripts/chain-unit.ts",
-    "test": "npm run typecheck && npm run test:unit",
+    "test:i18n": "tsx scripts/i18n-test.ts",
+    "test:headless": "tsx scripts/headless-test.ts",
+    "cli": "tsx src/cli/index.ts",
+    "test": "npm run typecheck && npm run test:i18n && npm run test:unit",
     "icon": "tsx scripts/render-icon.ts",
     "postinstall": "node scripts/fix-node-pty.cjs"
   },
@@ -59,5 +65,10 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/mehmetkahya0/chain-prompt.git"
+  },
+  "overrides": {
+    "electron-updater": {
+      "semver": "^7.8.6"
+    }
   }
 }

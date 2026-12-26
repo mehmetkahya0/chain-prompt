@@ -11,8 +11,12 @@ asarUnpack:
   - node_modules/node-pty/**
 npmRebuild: false
 afterPack: scripts/fix-node-pty.cjs
-# Releases are uploaded by .github/workflows/release.yml, not by electron-builder.
-publish: null
+# Where the installed app looks for updates. Releases are uploaded by
+# .github/workflows/release.yml, so builds run with `--publish never`.
+publish:
+  provider: github
+  owner: mehmetkahya0
+  repo: chain-prompt
 
 # Version-free file names keep the README's
 # releases/latest/download/<file> links stable across releases.

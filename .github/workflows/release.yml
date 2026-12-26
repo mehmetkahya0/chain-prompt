@@ -31,6 +31,12 @@ jobs:
           node-version: 24
           cache: npm
 
+      # The app compares its own version with the release, so they must agree.
+      - name: Check that the tag matches package.json
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+
       - run: npm ci
 
       - run: npm test
@@ -68,6 +74,7 @@ jobs:
           if-no-files-found: error
           path: |
             release/*.exe
+            release/latest.yml
             release/*.dmg
             release/*.zip
 
@@ -78,5 +85,6 @@ jobs:
           generate_release_notes: true
           files: |
             release/*.exe
+            release/latest.yml
             release/*.dmg
             release/*.zip
