@@ -13,7 +13,7 @@ const TEXT_FIELDS = [
   'extraArgs',
   'gitBranchPrefix'
 ] as const
-const CHECKS = ['desktopNotifications', 'ntfyEnabled', 'detectQuestions', 'gitCheckpoints'] as const
+const CHECKS = ['checkUpdates', 'desktopNotifications', 'ntfyEnabled', 'detectQuestions', 'gitCheckpoints'] as const
 const NUMBERS = ['idleTimeoutMin', 'retryMax', 'retryDelaySec', 'commandTimeoutMin'] as const
 const SELECTS = ['language', 'newSessionMethod', 'hookTransport', 'gitFinishAction'] as const
 

@@ -343,11 +343,10 @@ export const TR: Record<string, string> = {
 
   // ------------------------------------------------------------ updates
   'Version {v} is available': '{v} sürümü çıktı',
-  'Downloading version {v}…': '{v} sürümü indiriliyor…',
   'Restart to update to {v}': '{v} sürümüne geçmek için yeniden başlat',
   'Open the download page': 'İndirme sayfasını aç',
-  'The chain keeps running; the update waits for your click': 'Zincir çalışmayı sürdürür, güncelleme tıklamanı bekler',
-  'A chain is running or scheduled. Update when it is finished.': 'Çalışan veya zamanlanmış bir zincir var. Bitince güncelle.',
+  'Installs the new version and opens the app again': 'Yeni sürümü kurar ve uygulamayı yeniden açar',
+  'A chain is unfinished. Update when it is done or stopped.': 'Bitmemiş bir zincir var. Bitince veya durdurunca güncelle.',
   'No update is ready': 'Hazır güncelleme yok',
 
   // ------------------------------------------------- messages from main

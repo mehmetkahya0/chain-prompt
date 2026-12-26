@@ -7,6 +7,8 @@
  *   npm run test:e2e:ui            (Linux CI: xvfb-run -a npm run test:e2e:ui)
  */
 import { _electron as electron } from 'playwright-core'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -29,10 +31,12 @@ const results: [string, boolean][] = []
 const check = (n: string, ok: boolean) => { results.push([n, ok]); console.log(`${ok ? 'PASS' : 'FAIL'} ${n}`) }
 
 async function main() {
+  const releases = createServer((_q, res) => res.end(JSON.stringify({ tag_name: 'v99.0.0' }))).listen(0, '127.0.0.1')
+  await new Promise((r) => releases.once('listening', r))
   const app = await electron.launch({
     executablePath: electronPath as unknown as string,
     args: ['--no-sandbox', resolve('out/main/index.js')],
-    env: { ...process.env, CHAIN_PROMPT_USER_DATA: userData } as Record<string, string>
+    env: { ...process.env, CHAIN_PROMPT_USER_DATA: userData, CHAIN_PROMPT_UPDATE_URL: `http://127.0.0.1:${(releases.address() as AddressInfo).port}` } as Record<string, string>
   })
   const page = await app.firstWindow()
   page.on('pageerror', (e) => errors.push(String(e)))
@@ -144,6 +148,8 @@ async function main() {
   await page.waitForSelector('#history-dialog[open]')
   await page.click('#history-dialog button[value="cancel"]')
 
+  check('new version offered', ((await page.textContent('#btn-update')) ?? '').includes('Version 99.0.0 is available') && (await page.isVisible('#btn-update')))
+
   // Budget
   await page.click('#btn-budget')
   await page.fill('#budget-form input[name="cost"]', '2.5')
@@ -185,6 +191,7 @@ async function main() {
 
   await page.screenshot({ path: join(shots, '8-main.png') })
   await app.close()
+  releases.close()
 
   // Relaunch: tabs + schedule + variables persisted
   const app2 = await electron.launch({ executablePath: electronPath as unknown as string, args: ['--no-sandbox', resolve('out/main/index.js')], env: { ...process.env, CHAIN_PROMPT_USER_DATA: userData } as Record<string, string> })

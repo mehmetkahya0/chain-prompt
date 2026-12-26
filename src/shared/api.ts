@@ -26,6 +26,8 @@ export interface ChainPromptApi {
   startSession(ws: string, mode: SessionMode): Promise<string | null>
   updateSettings(patch: Partial<Settings>): Promise<string | null>
   testNotification(): Promise<string | null>
+  /** Open the download page, or restart into the downloaded version. */
+  applyUpdate(): Promise<string | null>
   openLogs(ws: string): Promise<string | null>
   listRuns(ws: string): Promise<RunSummary[]>
   getRun(ws: string, file: string): Promise<RunDetail | null>

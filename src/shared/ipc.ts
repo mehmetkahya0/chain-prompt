@@ -21,6 +21,7 @@ export const IPC = {
   startSession: 'session:start',
   updateSettings: 'settings:update',
   testNotification: 'settings:test-notification',
+  applyUpdate: 'app:apply-update',
   openLogs: 'logs:open',
   listRuns: 'history:list',
   getRun: 'history:get',

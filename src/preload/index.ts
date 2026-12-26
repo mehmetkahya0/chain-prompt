@@ -29,6 +29,7 @@ const api: ChainPromptApi = {
   startSession: (ws, mode) => ipcRenderer.invoke(IPC.startSession, ws, mode),
   updateSettings: (patch) => ipcRenderer.invoke(IPC.updateSettings, patch),
   testNotification: () => ipcRenderer.invoke(IPC.testNotification),
+  applyUpdate: () => ipcRenderer.invoke(IPC.applyUpdate),
   openLogs: (ws) => ipcRenderer.invoke(IPC.openLogs, ws),
   listRuns: (ws) => ipcRenderer.invoke(IPC.listRuns, ws),
   getRun: (ws, file) => ipcRenderer.invoke(IPC.getRun, ws, file),

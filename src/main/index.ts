@@ -22,6 +22,7 @@ import { getRun, listRuns, logsDir } from './core/runLog'
 import { generateSteps, type Generation } from './core/generate'
 import type { Notify } from './core/chainRunner'
 import { emptyWorkspace, Store } from './store'
+import { Updater } from './updater'
 import { sendNotice } from './desktopNotifier'
 import { Workspace } from './workspace'
 import { HEADLESS_USAGE, parseHeadlessArgs, runHeadless } from './headless'
@@ -55,6 +56,7 @@ function appState(): AppState {
     workspaces: workspaces.map((w) => w.state()),
     settings: store.data.settings,
     language: language(),
+    update: updater.info,
     recentFolders: store.data.recentFolders
   }
 }
@@ -74,6 +76,8 @@ function broadcast(): void {
     send(IPC.stateChanged, appState())
   }, 10)
 }
+
+const updater = new Updater(() => store.data.settings.checkUpdates, broadcast)
 
 function persist(): void {
   store.data.workspaces = workspaces.map((w) => w.toPersisted())
@@ -211,6 +215,7 @@ function registerIpc(): void {
     const before = language()
     applyLanguage()
     if (language() !== before) win?.webContents.reload()
+    void updater.check()
     for (const w of workspaces) void w.refreshGit()
     broadcast()
     return null
@@ -324,6 +329,11 @@ function registerIpc(): void {
 
   handle(IPC.rollback, (id, stepId: string) => ws(id).chain.rollback(stepId))
 
+  handle(IPC.applyUpdate, () => {
+    const unfinished = workspaces.some((w) => w.chain.isBusy || w.chain.state === 'paused' || w.chain.hasUpcoming)
+    return updater.apply(unfinished, shutdown)
+  })
+
   handle(IPC.openLogs, async (id) => {
     const w = ws(id)
     if (!w.sm.cwd) return 'Pick a folder first'
@@ -368,6 +378,16 @@ function registerIpc(): void {
     if (typeof cols !== 'number' || typeof rows !== 'number') return
     for (const w of workspaces) w.sm.setSize(Math.floor(cols), Math.floor(rows))
   })
+}
+
+let quitting = false
+/** Save everything and end the sessions; the app can exit afterwards. */
+async function shutdown(): Promise<void> {
+  quitting = true
+  store.data.workspaces = workspaces.map((w) => w.toPersisted())
+  store.flush()
+  await Promise.all(workspaces.map((w) => w.shutdown()))
+  await hooks.stop()
 }
 
 const appIcon = join(app.getAppPath(), 'build', 'icon.png')
@@ -434,6 +454,7 @@ if (headless) {
     for (const data of store.data.workspaces) addWorkspace(data)
     registerIpc()
     createWindow()
+    updater.start()
     updatePowerBlocker()
     const scheduler = setInterval(() => {
       const now = Date.now()
@@ -445,16 +466,10 @@ if (headless) {
     })
   })
 
-  let quitting = false
   app.on('before-quit', (e) => {
     if (quitting) return
-    quitting = true
     e.preventDefault()
-    store.data.workspaces = workspaces.map((w) => w.toPersisted())
-    store.flush()
-    void Promise.all(workspaces.map((w) => w.shutdown()))
-      .then(() => hooks.stop())
-      .finally(() => app.quit())
+    void shutdown().finally(() => app.quit())
   })
 
   app.on('window-all-closed', () => {

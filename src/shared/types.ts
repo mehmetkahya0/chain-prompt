@@ -147,6 +147,8 @@ export type GitFinishAction = 'none' | 'commit' | 'branch' | 'branchPush'
 
 export interface Settings {
   language: LanguageSetting
+  /** Look for new releases on GitHub. */
+  checkUpdates: boolean
   permissionMode: PermissionMode
   /** Command used to start Claude Code. */
   claudeCommand: string
@@ -184,6 +186,7 @@ export interface Settings {
 
 export const DEFAULT_SETTINGS: Settings = {
   language: 'auto',
+  checkUpdates: true,
   permissionMode: 'default',
   claudeCommand: 'claude',
   extraArgs: '',
@@ -275,11 +278,19 @@ export interface WorkspaceState {
   isGitRepo: boolean
 }
 
+export interface UpdateInfo {
+  version: string
+  /** available: only a link to the download page; ready: downloaded, installs on click. */
+  state: 'available' | 'downloading' | 'ready'
+}
+
 export interface AppState {
   workspaces: WorkspaceState[]
   settings: Settings
   /** Language in use, resolved from the setting and the system. */
   language: Language
+  /** A newer release, if one was found. */
+  update: UpdateInfo | null
   recentFolders: string[]
 }
 

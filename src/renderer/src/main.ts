@@ -144,6 +144,7 @@ function setupStaticUi(openSettings: () => void): void {
   })
   $('#btn-logs').addEventListener('click', () => void run(window.api.openLogs(wsId())))
   $('#btn-history').addEventListener('click', () => void openHistory())
+  $('#btn-update').addEventListener('click', () => void run(window.api.applyUpdate()))
   $('#btn-settings').addEventListener('click', openSettings)
   $('#btn-add-tab').addEventListener('click', () => void addTab())
 
@@ -386,6 +387,14 @@ function render(s: AppState): void {
     const d = new Date(w.schedule.at)
     badge.innerHTML = `${icons.clock}<span>${d.toLocaleString(dateLocale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' })}${w.schedule.daily ? ` · ${t('daily')}` : ''}</span>`
     badge.title = t(`Starts ${d.toLocaleString(dateLocale())}${w.schedule.daily ? ', then every day' : ''} — click to change`)
+  }
+
+  const update = $('#btn-update')
+  update.hidden = !s.update || s.update.state === 'downloading'
+  if (s.update) {
+    const ready = s.update.state === 'ready'
+    label(update, icons.open, ready ? `Restart to update to ${s.update.version}` : `Version ${s.update.version} is available`)
+    update.title = t(ready ? 'Installs the new version and opens the app again' : 'Open the download page')
   }
 
   // Controls

@@ -72,11 +72,11 @@ function main(): void {
 
   // Messages from the main process: strings returned, assigned or passed as errors / notifications.
   const shown = /(?:return|message[:=]?|message =|note:|note =|error:|title:|[?:,(])\s*(?=['"`][A-Z])/g
-  for (const f of ['index', 'workspace', 'core/chainRunner', 'core/git', 'core/generate']) {
+  for (const f of ['index', 'workspace', 'updater', 'core/chainRunner', 'core/git', 'core/generate']) {
     const src = read(`src/main/${f}.ts`)
     const found = [...src.matchAll(shown)].map((m) => literals(src, m.index + m[0].length, 1)[0])
-    // Log lines, git commit messages, and texts built from parts (chain-unit.ts checks the finished ones).
-    const internal = /^(Chain started|Pause (requested|cancelled)|Chain Prompt checkpoint|Chain Prompt: 7 \(|Fill in the chain variable|Verification `|No ready signal \()/
+    // File names, log lines, git commit messages, and texts built from parts (chain-unit.ts checks the finished ones).
+    const internal = /^(Uninstall 7|Chain started|Pause (requested|cancelled)|Chain Prompt checkpoint|Chain Prompt: 7 \(|Fill in the chain variable|Verification `|No ready signal \()/
     check(`main/${f}.ts`, [...new Set(found)].filter((s) => s && / /.test(s) && !internal.test(s) && !known(s)))
   }
 

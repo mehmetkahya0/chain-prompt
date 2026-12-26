@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DEFAULT_SETTINGS, sanitizeBudget, sanitizeStepConfig, type Budget, type Settings, type Step } from '../src/shared/types'
 import { formatWhen, nextOccurrence, toTimeOfDay } from '../src/shared/schedule'
+import { isNewer, versionFromTag } from '../src/main/core/version'
 import { setLanguage, t } from '../src/shared/i18n'
 import { promptsFromMarkdown } from '../src/shared/markdown'
 import { parseSteps, pipeInvocation } from '../src/main/core/generate'
@@ -718,6 +719,9 @@ async function newFeatureTests() {
     ok(st.workspaces.length === 1 && st.workspaces[0].cwd === '/x' && st.workspaces[0].mode === 'continue' && st.workspaces[0].steps.length === 1, 'old single-folder state migrates to one tab')
     ok(st.settings.stepDelayMs === 5 && st.settings.retryMax === DEFAULT_SETTINGS.retryMax, 'settings merge with new defaults')
   }
+
+  ok(versionFromTag('v1.2.3') === '1.2.3' && versionFromTag('v1.2.3-beta') === null && versionFromTag('nightly') === null && versionFromTag(undefined) === null, 'release tags')
+  ok(isNewer('0.10.0', '0.9.9') && isNewer('1.0.0', '0.9.9') && !isNewer('0.2.0', '0.2.0') && !isNewer('0.1.9', '0.2.0'), 'version compare')
 
   {
     setLanguage('tr')
